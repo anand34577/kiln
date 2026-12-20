@@ -120,7 +120,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           ls -l target/dist
-          gh release upload "$GITHUB_REF_NAME" target/dist/* --clobber \
+          packages=()
+          for pattern in '*.zip' '*.exe' '*.tar.gz' 'SHA256SUMS-*.txt'; do
+            for file in target/dist/$pattern; do
+              if [[ -f "$file" ]]; then packages+=("$file"); fi
+            done
+          done
+          if [[ ${#packages[@]} -eq 0 ]]; then
+            echo "Nothing to upload in target/dist" >&2
+            exit 1
+          fi
+          gh release upload "$GITHUB_REF_NAME" "${packages[@]}" --clobber \
             --repo "$GITHUB_REPOSITORY"
 
   verify:
