@@ -167,3 +167,52 @@ fn catalog_is_unique_and_preserves_toolchain_metadata() {
     assert_eq!(list[0].0.name, "Installed Uno");
     assert!(installed(&boards, "arduino:avr:uno:cpu=x"));
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn esp32(id: &str, name: &str) -> Target {
+        Target::arduino(id, name)
+    }
+
+    #[test]
+    fn a_board_option_does_not_hide_the_chip() {
+        assert_eq!(
+            esp_chip("esp32:esp32:XIAO_ESP32C3:CDCOnBoot=cdc"),
+            Some("esp32c3")
+        );
+        assert_eq!(esp_chip("esp32:esp32:esp32cam"), Some("esp32"));
+        assert_eq!(esp_chip("esp32:esp32:esp32s3"), Some("esp32s3"));
+    }
+
+    #[test]
+    fn the_nano_reports_the_chip_it_actually_has() {
+        // A separate package with an S3 inside, so neither the package name nor
+        // the board name would be enough on their own.
+        assert_eq!(esp_chip("arduino:esp32:nano_nora"), Some("esp32s3"));
+        assert!(is_esp32("arduino:esp32:nano_nora"));
+        assert_eq!(esp_chip("arduino:avr:uno"), None);
+        assert!(!is_esp32("arduino:avr:uno"));
+    }
+
+    #[test]
+    fn a_family_term_only_finds_that_family() {
+        let c5 = esp32("esp32:esp32:esp32c5", "ESP32C5 Dev Module");
+        let s3 = esp32("esp32:esp32:esp32s3", "ESP32S3 Dev Module");
+        assert!(matches(&c5, "esp32c5"));
+        assert!(!matches(&s3, "esp32c5"));
+        // A short term is a plain search, so it may match a name as well.
+        assert!(matches(&c5, "c5"));
+        assert!(!matches(&s3, "c5 dev"));
+    }
+
+    #[test]
+    fn a_search_ignores_case_punctuation_and_word_order() {
+        let xiao = esp32("esp32:esp32:XIAO_ESP32C3", "XIAO_ESP32C3");
+        assert!(matches(&xiao, "xiao esp32c3"));
+        assert!(matches(&xiao, "XIAO-ESP32C3"));
+        assert!(matches(&xiao, "  "));
+        assert!(!matches(&xiao, "nano"));
+    }
+}
