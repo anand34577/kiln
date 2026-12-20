@@ -202,6 +202,9 @@ impl KilnApp {
             && !kiln_build::catalog::installed(&self.boards, &id)
         {
             self.setup_board(ui);
+            if kiln_build::catalog::is_esp32(&id) {
+                return;
+            }
         }
         ui.add_enabled_ui(
             !self.busy && !self.agent_busy && !self.packages.running && !id.is_empty(),
@@ -211,6 +214,11 @@ impl KilnApp {
                         Task::Options(base(&id)),
                         self.cli("board").args(["details", "--json", "--fqbn", &id]),
                     );
+                }
+                if id.split(':').count() > 3 && ui.small_button("Reset board options").clicked() {
+                    self.bench.options = None;
+                    self.select_target(base(&id));
+                    return;
                 }
                 let mut next = None;
                 if let Some((_, menus)) =
@@ -271,11 +279,11 @@ impl KilnApp {
                     )
                     .clicked()
                 {
+                    let mut command = self.cli("compile").args(["--dump-profile", "--fqbn", &id]);
+                    command = kiln_build::arduino::with_platform_properties(command, &id);
                     self.launch(
                         Task::Pin(id.clone()),
-                        self.cli("compile")
-                            .args(["--dump-profile", "--fqbn", &id])
-                            .arg(p.root().to_string_lossy()),
+                        command.arg(p.root().to_string_lossy()),
                     );
                 }
             },
@@ -376,6 +384,13 @@ impl KilnApp {
             return;
         };
         if p.kind() == ProjectKind::Arduino {
+            if kiln_build::catalog::is_esp32(&self.selected_board) {
+                ui.label("ESP32 · Verify compiles without hardware. Use Serial with a connected board or Debug server with a compatible probe. The built-in simulator runs AVR only.");
+                if ui.button("Verify sketch").clicked() {
+                    self.run_build(false);
+                }
+                return;
+            }
             ui.label("Arduino · Verify any installed target. Simulate ATmega328P and ATmega2560 sketches without a board.");
             ui.horizontal_wrapped(|ui| {
                 if ui.button("Verify sketch").clicked() {

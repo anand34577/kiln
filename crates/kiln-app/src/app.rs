@@ -190,6 +190,7 @@ pub struct KilnApp {
     pub(crate) boards: Vec<Target>,
     pub(crate) boards_loading: bool,
     pub(crate) board_filter: String,
+    pub(crate) board_chip: Option<&'static str>,
     pub(crate) selected_board: String,
     pub(crate) selected_environment: String,
     pub(crate) ports: Vec<SerialPortInfo>,
@@ -366,6 +367,7 @@ impl KilnApp {
             boards: Vec::new(),
             boards_loading: false,
             board_filter: String::new(),
+            board_chip: None,
             selected_board,
             selected_environment,
             ports: Vec::new(),
@@ -502,6 +504,7 @@ impl KilnApp {
         self.active_file = Some(main_file);
         self.file_filter.clear();
         self.board_filter.clear();
+        self.board_chip = None;
         self.files.clear();
         self.tree.clear();
         self.collapsed.clear();
@@ -1210,6 +1213,13 @@ impl KilnApp {
                 {
                     push_capped(&mut self.build_output, &format!("{line}\n"), 250_000);
                 }
+                Ok(kiln_core::Event::JobOutput { job_id, line, .. })
+                    if Some(job_id) == self.packages.install_job =>
+                {
+                    if let Some(progress) = line.rsplit('\r').find(|s| !s.trim().is_empty()) {
+                        self.packages.output = progress.chars().take(240).collect();
+                    }
+                }
                 Ok(_) => {}
                 Err(TryRecvError::Lagged(_)) => self.build_output.push_str("… output skipped …\n"),
                 Err(_) => break,
@@ -1283,8 +1293,10 @@ impl KilnApp {
                 }
                 AppMessage::Package(result) => {
                     self.packages.running = false;
+                    self.packages.install_job = None;
                     self.packages.output = match result {
                         Ok(message) => {
+                            kiln_core::tools::forget();
                             self.status = "Package command finished".into();
                             self.refresh_boards();
                             message

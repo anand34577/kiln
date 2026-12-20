@@ -229,6 +229,16 @@ impl KilnApp {
                 return;
             }
         };
+        if target
+            .fqbn
+            .as_deref()
+            .is_some_and(kiln_build::catalog::is_esp32)
+            && self.debug.place != Place::Server
+        {
+            self.show_activity(Activity::Debug);
+            self.error = Some("ESP32 needs a hardware debug server. Choose Debug server and connect a compatible probe, or use Verify for a build check.".into());
+            return;
+        }
         if let Some(reason) = self.setup_blocks_builds() {
             self.error = Some(reason);
             return;
@@ -416,7 +426,7 @@ impl KilnApp {
             self.plot.clear();
         }
         let mut gdb = self.settings.debugger.clone();
-        if gdb.as_os_str().is_empty() {
+        if simulated && gdb.as_os_str().is_empty() {
             if let Some(found) = kiln_core::tools::cached("avr-gdb") {
                 gdb = found;
             }
