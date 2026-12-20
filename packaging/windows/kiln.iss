@@ -44,6 +44,7 @@ Source: "..\..\assets\fonts\*-OFL.txt"; DestDir: "{app}\licenses"; Flags: ignore
 Source: "..\..\docs\*.md"; DestDir: "{app}\docs"; Flags: ignoreversion
 Source: "..\..\examples\README.md"; DestDir: "{app}\examples"; Flags: ignoreversion
 Source: "..\..\examples\Blink\Blink.ino"; DestDir: "{app}\examples\Blink"; Flags: ignoreversion
+Source: "..\..\examples\ESP32Info\ESP32Info.ino"; DestDir: "{app}\examples\ESP32Info"; Flags: ignoreversion
 Source: "..\..\examples\PlatformIOBlink\platformio.ini"; DestDir: "{app}\examples\PlatformIOBlink"; Flags: ignoreversion
 Source: "..\..\examples\PlatformIOBlink\src\main.cpp"; DestDir: "{app}\examples\PlatformIOBlink\src"; Flags: ignoreversion
 Source: "..\..\examples\PlatformIOBlink\include\blink.h"; DestDir: "{app}\examples\PlatformIOBlink\include"; Flags: ignoreversion

@@ -18,6 +18,7 @@ use crate::{
 pub(crate) struct Packages {
     pub open: bool,
     pub running: bool,
+    pub install_job: Option<u64>,
     pub failed: bool,
     pub output: String,
     catalog: Catalog,
@@ -52,6 +53,9 @@ impl KilnApp {
                 self.open_settings();
             }
             return;
+        }
+        if core == kiln_build::catalog::ESP_CORE {
+            hint(ui, "One download for the ESP32 family. Allow several GB for compilers and board libraries.");
         }
         if let Some(url) = kiln_build::catalog::index(&core) {
             hint(
@@ -175,7 +179,31 @@ impl KilnApp {
                 ui.add(egui::Spinner::new().size(14.0).color(colors.accent));
                 ui.label(RichText::new("Running Arduino CLI…").color(colors.text_secondary));
             });
+            if let Some(id) = state.install_job {
+                ui.label(if state.output.is_empty() {
+                    "Updating package indexes…"
+                } else {
+                    state.output.as_str()
+                });
+                hint(
+                    ui,
+                    "You can close this window while installation continues.",
+                );
+                if ui.button("Cancel installation").clicked() {
+                    let _ = self.jobs.cancel(id);
+                }
+            }
             return;
+        }
+        if state.catalog == Catalog::Boards
+            && state.query.trim().to_ascii_lowercase().starts_with("esp32")
+            && !self.boards.iter().any(|b| b.id.starts_with("esp32:esp32:"))
+            && !state.output.contains("esp32:esp32 ")
+            && ui
+                .add_enabled(idle, egui::Button::new("Install Espressif ESP32 support…"))
+                .clicked()
+        {
+            state.pending = Some((Operation::Install, kiln_build::catalog::ESP_CORE.into()));
         }
         if state.failed {
             ui.label(RichText::new("The command did not finish.").color(colors.error));
@@ -269,7 +297,9 @@ impl KilnApp {
         ui.add_space(SPACE_SM);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = SPACE_SM;
-            let text = if operation == Operation::Install {
+            let text = if catalog_is_esp_install(self.packages.catalog, operation, &id) {
+                "Install esp32:esp32 from espressif.github.io? Allow several GB for tools and libraries.".to_owned()
+            } else if operation == Operation::Install {
                 format!("Install {id}? It may download several hundred megabytes of tools.")
             } else {
                 format!("Remove {id}? Every sketch on this computer loses access to it.")
@@ -292,6 +322,15 @@ impl KilnApp {
         if self.packages.running || self.busy || self.agent_busy {
             return;
         }
+        let esp_install = catalog_is_esp_install(self.packages.catalog, operation, &query);
+        if esp_install {
+            let url = kiln_build::catalog::index(kiln_build::catalog::ESP_CORE).unwrap();
+            if !self.settings.additional_board_urls.iter().any(|v| v == url) {
+                self.settings.additional_board_urls.push(url.into());
+                self.persist_preferences();
+                self.apply_tool_settings();
+            }
+        }
         let state = &mut self.packages;
         state.running = true;
         state.failed = false;
@@ -304,18 +343,38 @@ impl KilnApp {
             self.settings.arduino_cli.clone(),
             self.settings.additional_board_urls.clone(),
         );
+        let job = (operation == Operation::Install && catalog == Catalog::Boards)
+            .then(|| self.jobs.start(kiln_core::JobKind::Other));
+        state.install_job = job.as_ref().map(|j| j.id());
         let sender = self.message_tx.clone();
         self.handle.spawn(async move {
             let result = if operation == Operation::Install && catalog == Catalog::Boards {
-                backend.install_core(&query).await
+                backend.install_core_job(&query, job.clone()).await
             } else {
                 backend.packages(catalog, operation, &query).await
             }
             .map_err(|error| error.to_string());
+            if let Some(job) = job {
+                use kiln_core::JobStatus;
+                let status = if job.is_cancelled() {
+                    JobStatus::Cancelled
+                } else if result.is_ok() {
+                    JobStatus::Succeeded
+                } else {
+                    JobStatus::Failed
+                };
+                job.finish(status, None);
+            }
             let _ = sender.send(AppMessage::Package(result));
         });
     }
 }
+fn catalog_is_esp_install(catalog: Catalog, operation: Operation, query: &str) -> bool {
+    catalog == Catalog::Boards
+        && operation == Operation::Install
+        && query.split('@').next() == Some(kiln_build::catalog::ESP_CORE)
+}
+
 fn log(ui: &mut Ui, text: &str) {
     let colors = app_palette(ui);
     ScrollArea::both()

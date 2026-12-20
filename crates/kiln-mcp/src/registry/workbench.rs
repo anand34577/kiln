@@ -23,8 +23,22 @@ impl ToolRegistry {
         let found = self.arduino().targets(self.project.root()).await;
         let warning = found.as_ref().err().map(|e| e.to_string());
         let boards = found.unwrap_or_default();
-        let rows:Vec<_>=catalog::choices(&boards).into_iter().filter(|(t,_)|t.name.to_lowercase().contains(&q)||t.id.to_lowercase().contains(&q)).take(100).map(|(t,ready)|json!({"name":t.name,"fqbn":t.id,"installed":ready,"core":t.id.rsplit_once(':').map(|(c,_)|c)})).collect();
-        Ok(json!({"boards":rows,"warning":warning}))
+        let offset = optional_u64(a, "offset")?.unwrap_or(0);
+        let limit = optional_u64(a, "limit")?.unwrap_or(100).clamp(1, 100) as usize;
+        let matches: Vec<_> = catalog::choices(&boards)
+            .into_iter()
+            .filter(|(t, _)| catalog::matches(t, &q))
+            .collect();
+        let total = matches.len();
+        let start = offset.min(total as u64) as usize;
+        let end = (start + limit).min(total);
+        let rows:Vec<_>=matches[start..end].iter().map(|(t,ready)| {
+            let core = t.id.rsplit_once(':').map(|(c,_)| c);
+            json!({"name":t.name,"fqbn":t.id,"installed":ready,"core":core,"chip":catalog::esp_chip(&t.id)})
+        }).collect();
+        Ok(
+            json!({"boards":rows,"warning":warning,"total":total,"next_offset":(end<total).then_some(end)}),
+        )
     }
     pub(super) async fn board_options(&self, a: &Args) -> Reply {
         let id = optional_string(a, "fqbn")?

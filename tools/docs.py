@@ -27,6 +27,7 @@ OUT = ROOT / "target" / "docs"
 PAGES = [
     ("index", "First sketch", ROOT / "docs/wiki/Home.md", "Home"),
     ("install", "Getting started", ROOT / "docs/wiki/Getting-Started.md", "Getting-Started"),
+    ("esp32", "ESP32 boards", ROOT / "docs/wiki/ESP32.md", "ESP32"),
     ("boards", "Boards and cores", ROOT / "docs/wiki/Boards-and-Cores.md", "Boards-and-Cores"),
     ("libraries", "Libraries", ROOT / "docs/wiki/Libraries.md", "Libraries"),
     ("build", "Build and upload", ROOT / "docs/wiki/Building-and-Uploading.md", "Building-and-Uploading"),
@@ -389,7 +390,7 @@ header .bar { min-height:64px; }
 header input { font:inherit; font-size:14px; width:min(32vw,340px); }
 nav { position:sticky; top:82px; max-height:calc(100vh - 96px); overflow:auto; align-self:start; }
 nav a.active { box-shadow:inset 3px 0 var(--accent); }
-nav li:nth-child(12) { margin-top:14px; border-top:1px solid var(--line); padding-top:14px; }
+nav li:nth-child(13) { margin-top:14px; border-top:1px solid var(--line); padding-top:14px; }
 main { overflow-wrap:anywhere; }
 main img { display:block; width:100%; border-radius:9px; border:1px solid var(--line); }
 main ol { padding-left:1.6em; }

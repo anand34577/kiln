@@ -377,16 +377,35 @@ impl KilnApp {
                 f32::INFINITY,
             );
             let filter = self.board_filter.trim().to_lowercase();
-            targets.retain(|(t, _)| {
-                t.name.to_lowercase().contains(&filter) || t.id.to_lowercase().contains(&filter)
-            });
+            targets.retain(|(t, _)| kiln_build::catalog::matches(t, &filter));
         }
         if arduino {
-            let installed = targets.iter().filter(|(_, ready)| *ready).count();
-            note(
-                ui,
-                &format!("{} boards · {} installed", targets.len(), installed),
-            );
+            use kiln_build::catalog::{chip_label, esp_chip, is_esp32, ESP_FAMILIES};
+            let chip_title = |value| match value {
+                None => "All boards".to_owned(),
+                Some("*") => "All ESP32".to_owned(),
+                Some(id) => chip_label(id),
+            };
+            ui.horizontal_wrapped(|ui| {
+                egui::ComboBox::from_id_salt("chip-family")
+                    .width(116.0)
+                    .selected_text(chip_title(self.board_chip))
+                    .show_ui(ui, |ui| {
+                        for option in [None, Some("*")]
+                            .into_iter()
+                            .chain(ESP_FAMILIES.iter().copied().map(Some))
+                        {
+                            ui.selectable_value(&mut self.board_chip, option, chip_title(option));
+                        }
+                    });
+                targets.retain(|(t, _)| match self.board_chip {
+                    None => true,
+                    Some("*") => is_esp32(&t.id),
+                    Some(chip) => esp_chip(&t.id) == Some(chip),
+                });
+                let installed = targets.iter().filter(|(_, ready)| *ready).count();
+                note(ui, &format!("{} of {} ready", installed, targets.len()));
+            });
         }
         let current = if arduino {
             kiln_build::catalog::base(&self.selected_board)
@@ -399,7 +418,7 @@ impl KilnApp {
         let height = if arduino { 40.0 } else { 28.0 };
         let mut chosen = None;
         let list = ScrollArea::vertical()
-            .id_salt("target-list")
+            .id_salt(("target-list", self.board_chip, &self.board_filter))
             .max_height(max_height)
             .auto_shrink([false, true]);
         crate::components::virtual_rows(ui, list, height, targets.len(), |ui, range| {
@@ -436,6 +455,16 @@ impl KilnApp {
                         width,
                     );
                 }
+                let response = if let Some(chip) = kiln_build::catalog::esp_chip(&target.id) {
+                    response.on_hover_text(format!(
+                        "{} · {}\n{}",
+                        target.name,
+                        chip.to_uppercase(),
+                        target.id
+                    ))
+                } else {
+                    response
+                };
                 if selected {
                     check(ui, pos2(rect.right() - 14.0, rect.center().y));
                 }
@@ -749,10 +778,11 @@ pub(crate) fn slashed(path: &Path) -> String {
 }
 
 pub(crate) fn board_label(targets: &[kiln_build::Target], fqbn: &str) -> String {
+    let base = kiln_build::catalog::base(fqbn);
     targets
         .iter()
         .chain(kiln_build::catalog::STARTERS.iter())
-        .find(|target| target.id == kiln_build::catalog::base(fqbn))
+        .find(|target| target.id == base)
         .map(|target| target.name.clone())
         .unwrap_or_else(|| {
             // An unlisted board is named by its last ID segment, without

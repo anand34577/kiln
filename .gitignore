@@ -26,3 +26,6 @@ kiln_secrets.h
 credentials*.json
 service-account*.json
 __pycache__/
+
+# The handoff note for unfinished work stays local.
+ESP32-HANDOFF.md

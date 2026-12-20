@@ -850,6 +850,8 @@ impl KilnApp {
 impl KilnApp {
     /// Read the repository and wait for it, for renders and tests.
     pub(crate) fn read_git_now(&mut self) {
+        // The initial worker may still return a snapshot from before git init.
+        self.git = self.git.restarted();
         let root = self.project.as_ref().unwrap().root().to_path_buf();
         let epoch = self.git.epoch;
         self.git.looked = Some(Instant::now());
@@ -875,6 +877,17 @@ impl KilnApp {
 
 #[cfg(test)]
 impl SourceControl {
+    pub(crate) fn all_staged(&self) -> bool {
+        !self.working
+            && self.ready().is_some_and(|snapshot| {
+                let entries = &snapshot.status.entries;
+                !entries.is_empty()
+                    && entries
+                        .iter()
+                        .all(|entry| entry.staged.is_some() && entry.unstaged.is_none())
+            })
+    }
+
     pub(crate) fn write_message(&mut self, message: &str) {
         self.message = message.into();
     }

@@ -115,9 +115,11 @@ pub fn board(id: &str) -> Option<&'static Board> {
     let id = id.to_ascii_lowercase();
     let name = id.split(':').nth(2).unwrap_or(&id);
     let is = |names: &[&str]| names.contains(&name);
-    let newer_esp32 = ["s2", "s3", "s31", "c2", "c3", "c5", "c6", "c61", "h2", "p4"]
-        .iter()
-        .any(|model| name.contains(model));
+    // Board identifiers are vendor-defined. A name containing ESP32 says
+    // nothing about its physical header layout or even its chip generation.
+    if id.split(':').nth(1) == Some("esp32") {
+        return (name == "esp32").then_some(&ESP32);
+    }
     if is(&["uno", "unomini", "diecimila"]) {
         Some(&UNO)
     } else if is(&["nano", "mini", "pro"]) || name.starts_with("nanoatmega") {
@@ -126,7 +128,7 @@ pub fn board(id: &str) -> Option<&'static Board> {
         Some(&MEGA)
     } else if is(&["leonardo", "micro", "promicro", "sparkfun_promicro16"]) {
         Some(&LEONARDO)
-    } else if (name.contains("esp32") || name == "nodemcu-32s") && !newer_esp32 {
+    } else if is(&["esp32", "esp32dev", "nodemcu-32s"]) {
         Some(&ESP32)
     } else if is(&["nodemcu", "nodemcuv2", "d1_mini", "d1", "esp12e"])
         && (id.starts_with("esp8266") || !id.contains(':'))
@@ -925,6 +927,9 @@ mod tests {
         for other in [
             "arduino:renesas_uno:unor4wifi",
             "esp32:esp32:esp32s3",
+            "esp32:esp32:esp32cam",
+            "esp32:esp32:pico",
+            "arduino:esp32:nano_nora",
             "arduino:megaavr:nona4809",
         ] {
             assert!(board(other).is_none(), "{other}");

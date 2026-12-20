@@ -30,13 +30,21 @@ impl Operation {
 
 impl ArduinoBackend {
     pub async fn install_core(&self, core: &str) -> Result<String> {
+        self.install_core_job(core, None).await
+    }
+
+    pub async fn install_core_job(
+        &self,
+        core: &str,
+        job: Option<kiln_core::JobHandle>,
+    ) -> Result<String> {
         let mut cli = self.clone();
         if let Some(url) = crate::catalog::index(core.split('@').next().unwrap_or(core)) {
             cli.add_index(url);
-            cli.packages(Catalog::Boards, Operation::Refresh, "")
+            cli.package_job(Catalog::Boards, Operation::Refresh, "", job.clone())
                 .await?;
         }
-        cli.packages(Catalog::Boards, Operation::Install, core)
+        cli.package_job(Catalog::Boards, Operation::Install, core, job)
             .await
     }
 
@@ -90,7 +98,26 @@ impl ArduinoBackend {
     }
 
     pub async fn packages(&self, catalog: Catalog, op: Operation, query: &str) -> Result<String> {
-        let result = run_capture(&self.package_command(catalog, op, query)?).await?;
+        self.package_job(catalog, op, query, None).await
+    }
+
+    async fn package_job(
+        &self,
+        catalog: Catalog,
+        op: Operation,
+        query: &str,
+        job: Option<kiln_core::JobHandle>,
+    ) -> Result<String> {
+        let cmd = self.package_command(catalog, op, query)?;
+        let result = if let Some(handle) = job {
+            if handle.is_cancelled() {
+                return Err(BuildError::Cancelled);
+            }
+            let token = handle.cancellation();
+            crate::run_streaming(&cmd, Some(handle), token).await?
+        } else {
+            run_capture(&cmd).await?
+        };
         if !result.success {
             return Err(BuildError::Backend(result.output));
         }

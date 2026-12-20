@@ -8,6 +8,11 @@ pub const EXAMPLES: &[(&str, &str, &str)] = &[
         include_str!("../../../examples/Blink/Blink.ino"),
     ),
     (
+        "ESP32Info",
+        "Report the ESP32 model, memory and CPU speed at 115200 baud",
+        include_str!("../../../examples/ESP32Info/ESP32Info.ino"),
+    ),
+    (
         "Heartbeat",
         "Two tasks without delay()",
         r#"unsigned long lastBlink = 0, lastReport = 0;
@@ -154,6 +159,17 @@ impl KilnApp {
         let copy = Project::copy_sketch(project.root(), &self.example_folder())?;
         self.open_project(copy)?;
         if self.transition.is_none() {
+            if name == "ESP32Info" {
+                if !kiln_build::catalog::is_esp32(&self.selected_board) {
+                    self.select_target("esp32:esp32:esp32".into());
+                }
+                self.board_chip = Some("*");
+                self.show_activity(crate::app::Activity::Boards);
+                self.studio.open = false;
+                self.status =
+                    "Choose your exact ESP32 board, install support if needed, then Verify.".into();
+                return Ok(());
+            }
             self.studio.open = true;
             self.studio.notice=format!("{name} is ready. Choose your board and Verify. Use Tests to run a supported AVR sketch without hardware.");
         }

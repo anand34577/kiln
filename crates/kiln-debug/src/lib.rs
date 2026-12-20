@@ -94,54 +94,31 @@ pub enum Reason {
 pub fn find_gdb(program: &Path) -> Result<PathBuf> {
     let bytes = std::fs::read(program)?;
     let file = object::File::parse(&*bytes).map_err(|e| DebugError::Failed(e.to_string()))?;
-    let name = match file.architecture() {
-        Architecture::Avr => "avr-gdb",
-        Architecture::Arm => "arm-none-eabi-gdb",
-        Architecture::Riscv32 => "riscv32-esp-elf-gdb",
-        Architecture::Xtensa => "xtensa-esp32-elf-gdb",
-        _ => return Err(DebugError::UnknownProcessor),
-    };
-    let file = format!("{name}{}", std::env::consts::EXE_SUFFIX);
-    let mut places = Vec::new();
-    if let Some(home) = directories::BaseDirs::new() {
-        let platformio = std::env::var_os("PLATFORMIO_CORE_DIR")
-            .map_or_else(|| home.home_dir().join(".platformio"), PathBuf::from);
-        places.extend(children(&platformio.join("packages")));
-        let arduino = [
-            home.data_local_dir().join("Arduino15"),
-            home.home_dir().join(".arduino15"),
-            home.home_dir().join("Library/Arduino15"),
-        ];
-        for root in arduino {
-            for vendor in children(&root.join("packages")) {
-                for tool in children(&vendor.join("tools")) {
-                    places.extend(children(&tool));
-                }
-            }
-        }
-    }
-    // The newest version of a tool sorts last.
-    places
+    let names = debugger_names(file.architecture())?;
+    names
         .iter()
-        .rev()
-        .map(|place| place.join("bin").join(&file))
-        .chain(
-            std::env::var_os("PATH")
-                .iter()
-                .flat_map(std::env::split_paths)
-                .map(|place| place.join(&file)),
-        )
-        .find(|path| path.is_file())
-        .ok_or(DebugError::MissingGdb(name))
+        .find_map(|name| kiln_core::tools::find(name))
+        .ok_or(DebugError::MissingGdb(names[0]))
 }
 
-fn children(folder: &Path) -> Vec<PathBuf> {
-    let mut found: Vec<PathBuf> = std::fs::read_dir(folder)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|entry| entry.path())
-        .collect();
-    found.sort();
-    found
+fn debugger_names(arch: Architecture) -> Result<&'static [&'static str]> {
+    match arch {
+        Architecture::Avr => Ok(&["avr-gdb"]),
+        Architecture::Arm => Ok(&["arm-none-eabi-gdb"]),
+        Architecture::Riscv32 => Ok(&["riscv32-esp-elf-gdb"]),
+        Architecture::Xtensa => Ok(&["xtensa-esp-elf-gdb", "xtensa-esp32-elf-gdb"]),
+        _ => Err(DebugError::UnknownProcessor),
+    }
+}
+
+#[test]
+fn esp_debuggers_follow_the_compiled_architecture() {
+    assert_eq!(
+        debugger_names(Architecture::Xtensa).unwrap()[0],
+        "xtensa-esp-elf-gdb"
+    );
+    assert_eq!(
+        debugger_names(Architecture::Riscv32).unwrap()[0],
+        "riscv32-esp-elf-gdb"
+    );
 }

@@ -1104,6 +1104,18 @@ mod tests {
             .iter()
             .all(|board| board["fqbn"].as_str().unwrap().contains("uno")));
         assert_eq!(rows[0]["core"], "arduino:avr");
+        let page = registry
+            .call("board_catalog", json!({"query":"esp32","offset":400}))
+            .await
+            .unwrap();
+        assert!(page["total"].as_u64().unwrap() >= 423);
+        assert!(page["next_offset"].is_null());
+        assert!(!page["boards"].as_array().unwrap().is_empty());
+        let xiao = registry
+            .call("board_catalog", json!({"query":"xiao esp32-s3"}))
+            .await
+            .unwrap();
+        assert_eq!(xiao["boards"][0]["chip"], "esp32s3");
     }
 
     #[tokio::test]

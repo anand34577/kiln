@@ -7,6 +7,7 @@
 **Every day**
 
 - [Boards and cores](Boards-and-Cores)
+- [ESP32 boards](ESP32)
 - [Libraries](Libraries)
 - [Building and uploading](Building-and-Uploading)
 - [Debugging](Debugging)

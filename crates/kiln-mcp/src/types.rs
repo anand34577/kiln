@@ -64,7 +64,7 @@ impl Default for ApprovalPolicy {
 
 pub fn tool_definitions() -> Vec<ToolDefinition> {
     vec![
-        definition("board_catalog","Search built-in and installed Arduino boards. Reports whether support is installed.",ToolRisk::Read,schema(json!({"query":{"type":"string"}}),&[])),
+        definition("board_catalog","Search by board, chip or ID. Follow next_offset until null to see all boards.",ToolRisk::Read,schema(json!({"query":{"type":"string"},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":100}}),&[])),
  definition("board_options","List hardware configuration menus for an installed board or the selected FQBN.",ToolRisk::Read,schema(json!({"fqbn":{"type":"string"}}),&[])),
  definition("list_examples","Find installed Arduino examples by library or example name. Set example to Library/Name to read its main sketch.",ToolRisk::Read,schema(json!({"query":{"type":"string"},"example":{"type":"string"}}),&[])),
  definition("library_search","List installed Arduino libraries or search the package index by query.",ToolRisk::Read,schema(json!({"query":{"type":"string"}}),&[])),

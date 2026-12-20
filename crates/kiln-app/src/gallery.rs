@@ -1080,6 +1080,37 @@ async fn the_next_start_brings_everything_back() {
 
 /// An example is copied, never edited in place.
 #[tokio::test(flavor = "multi_thread")]
+async fn esp32_starter_opens_a_copy_with_board_selection() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut app = window(
+        &Shot {
+            project: false,
+            ..shot("esp32", |_| {})
+        },
+        directory.path(),
+        false,
+    );
+    let state = &mut app.state_mut().0;
+    state.settings.sketchbook = Some(directory.path().join("book"));
+    let (name, _, code) = crate::starters::EXAMPLES
+        .iter()
+        .find(|e| e.0 == "ESP32Info")
+        .unwrap();
+    state.new_starter(name, code).unwrap();
+    assert_eq!(state.board_chip, Some("*"));
+    assert_eq!(state.activity, Activity::Boards);
+    assert!(state.sidebar_open);
+    assert_eq!(state.current_target().unwrap().id, "esp32:esp32:esp32");
+    assert!(state.editor_text.contains("ESP.getChipModel()"));
+    state.select_target("esp32:esp32:XIAO_ESP32C3:CDCOnBoot=cdc".into());
+    assert_eq!(
+        state.current_target().unwrap().fqbn.as_deref(),
+        Some("esp32:esp32:XIAO_ESP32C3:CDCOnBoot=cdc")
+    );
+    app.run_steps(3);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn an_example_opens_as_a_copy() {
     let directory = tempfile::tempdir().unwrap();
     let mut app = window(&shot("example", |_| {}), directory.path(), false);
@@ -1155,7 +1186,7 @@ async fn changes_are_staged_and_committed_from_the_panel() {
     };
     wait_for(&mut app, "Stage all");
     app.get_by_label("Stage all").click();
-    settle_until(&mut app, |app| app.query_by_label("Stage all").is_none());
+    settle_until(&mut app, |app| app.state().0.git.all_staged());
     app.state_mut().0.git.write_message("Read the sensors");
     app.run_steps(2);
     wait_for(&mut app, "Commit staged");
