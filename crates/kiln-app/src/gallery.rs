@@ -178,8 +178,10 @@ fn settle_until(app: &mut App, done: impl Fn(&App) -> bool) {
 
 /// Let work on other threads finish.
 fn settle(app: &mut App, milliseconds: u64) {
-    for _ in 0..milliseconds / 50 {
-        std::thread::sleep(std::time::Duration::from_millis(50));
+    for elapsed in (0..milliseconds).step_by(50) {
+        std::thread::sleep(std::time::Duration::from_millis(
+            (milliseconds - elapsed).min(50),
+        ));
         app.state_mut().0.poll_messages();
         app.run_steps(1);
     }

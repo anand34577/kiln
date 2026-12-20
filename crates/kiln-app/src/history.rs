@@ -58,13 +58,27 @@ pub fn record(root: &Path, target: String, build: &BuildResult) -> anyhow::Resul
     rows.truncate(30);
     fs::create_dir_all(root.join(".kiln"))?;
     let path = root.join(PATH);
-    let tmp = path.with_extension("tmp");
-    let mut out = fs::File::create_new(&tmp)?;
+    let mut out = tempfile::NamedTempFile::new_in(root.join(".kiln"))?;
     serde_json::to_writer(&mut out, &rows)?;
-    drop(out);
-    fs::rename(tmp, path)?;
+    out.persist(path)?;
     Ok(())
 }
+// Numeric fields only. A project can supply arbitrary target and symbol names.
+fn measurements(rows: &[&Entry]) -> String {
+    let mut text = String::from("Unix seconds\tFlash bytes\tRAM bytes\tBuild ms\n");
+    let cell = |v: Option<u64>| v.map(|n| n.to_string()).unwrap_or_default();
+    for row in rows {
+        text.push_str(&format!(
+            "{}\t{}\t{}\t{}\n",
+            row.time,
+            cell(row.flash),
+            cell(row.ram),
+            cell((row.duration_ms != 0).then_some(row.duration_ms))
+        ));
+    }
+    text
+}
+
 fn delta(now: Option<u64>, before: Option<u64>) -> String {
     match (now, before) {
         (Some(n), Some(b)) => format!("{} ({:+})", size_text(n), i128::from(n) - i128::from(b)),
@@ -166,7 +180,29 @@ impl KilnApp {
                 return;
             }
             // Oldest at the left, so the line reads left to right in time.
-            let oldest_first: Vec<&Entry> = self.history.iter().rev().collect();
+            let key = ui.make_persistent_id(("history-target",self.project.as_ref().map(|p|p.root())));
+            let targets: std::collections::BTreeSet<_> = self.history.iter().map(|r|r.target.as_str()).collect();
+            let mut target = ui.data(|d|d.get_temp::<String>(key))
+                .filter(|id|targets.contains(id.as_str()))
+                .unwrap_or_else(||self.history[0].target.clone());
+            ui.horizontal_wrapped(|ui|{
+                ui.strong("Build trends");
+                egui::ComboBox::from_id_salt(key)
+                    .selected_text(&target)
+                    .show_ui(ui, |ui|{
+                        for id in targets {
+                            ui.selectable_value(&mut target,id.to_owned(),id);
+                        }
+                    });
+            });
+            ui.data_mut(|d|d.insert_temp(key,target.clone()));
+            let oldest_first: Vec<&Entry> = self.history.iter().rev().filter(|r|r.target==target).collect();
+            ui.horizontal_wrapped(|ui|{
+                ui.weak(format!("{} recorded · oldest to newest",oldest_first.len()));
+                if ui.small_button("Copy measurements").on_hover_text("Paste timestamps, flash, RAM and build times into a spreadsheet. Excludes paths and symbols.").clicked(){
+                    ui.ctx().copy_text(measurements(&oldest_first));
+                }
+            });
             let flash: Vec<f64> = oldest_first
                 .iter()
                 .filter_map(|entry| entry.flash)
@@ -192,7 +228,7 @@ impl KilnApp {
                     .color(colors.muted),
             );
             ui.add_space(SPACE_XS);
-            for (index, entry) in self.history.iter().enumerate() {
+            for (index, entry) in self.history.iter().enumerate().filter(|(_,row)|row.target==target) {
                 let previous = self.history[index + 1..]
                     .iter()
                     .find(|other| other.target == entry.target);
@@ -394,6 +430,16 @@ mod tests {
                 .map(|(key, size)| ((*key).to_owned(), *size))
                 .collect(),
         }
+    }
+
+    #[test]
+    fn clipboard_omits_names_and_preserves_unknowns() {
+        let mut sample = entry(112, &[("private", 10)]);
+        sample.target = "=formula".into();
+        assert_eq!(
+            measurements(&[&sample]),
+            "Unix seconds\tFlash bytes\tRAM bytes\tBuild ms\n0\t112\t\t1500\n"
+        );
     }
 
     #[test]

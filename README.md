@@ -5,29 +5,28 @@
 <p align="center">
   <a href="https://github.com/anand34577/kiln/actions/workflows/ci.yml"><img src="https://github.com/anand34577/kiln/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <img src="https://img.shields.io/badge/licence-GPL--3.0-blue" alt="Licence: GPL-3.0">
-  <img src="https://img.shields.io/badge/version-0.3.0-informational" alt="Version 0.3.0">
+  <img src="https://img.shields.io/badge/version-0.4.0-informational" alt="Version 0.4.0">
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey" alt="Windows, Linux and macOS">
 </p>
 
-Kiln is a native desktop workbench for Arduino and PlatformIO projects. It compiles the
-sketch, shows what fills the chip, plots the serial port, steps through the program on a
-simulated board, and lets an assistant work on the project with your approval.
+**[Download Kiln](https://github.com/anand34577/kiln/releases/latest)** · [User guide](https://anand34577.github.io/kiln/) · [Wiki](https://github.com/anand34577/kiln/wiki) · [Troubleshooting](docs/wiki/Troubleshooting.md)
 
-The Windows package ships everything needed to compile an Arduino Uno sketch offline: no
-Arduino IDE, no separate Arduino CLI, no terminal.
+# Build your first Arduino sketch without a board
 
-![The Kiln window with a sketch open](assets/screenshots/screenshot-editor.png)
+Kiln is a desktop IDE for Arduino and PlatformIO. Open **Try Blink**, choose **Tests**,
+enter `led:1` under **Expected serial text** and select **Build & simulate**.
+The bundled compiler builds your sketch and the Uno simulator checks what it prints.
+You can try this offline, before you plug in a USB cable.
 
-## Why
+![Kiln tour showing compiler output, the flash treemap and serial readings](assets/screenshots/workbench.gif)
 
-The Arduino IDE is fine until you want to know why a sketch used 84% of RAM, which library
-ate the flash, or what the board printed before it reset. The usual answer is four windows:
-an editor, a terminal, a serial monitor and a memory report from a toolchain you installed
-yourself.
-
-Kiln puts those in one window over the project you already have. It reads `sketch.yaml` and
-`platformio.ini`, uses the toolchain you already installed or the one it brings, and keeps
-the analysis an arm's length from the compiler so it can explain what the build said.
+| When you want to… | Open |
+| --- | --- |
+| Find out why your firmware grew | **History** to compare builds for one board, then **Memory** to find large functions |
+| Check a sensor reading | **Serial** for raw messages or **Plotter** to follow values over time |
+| Reproduce a build on another computer | **Boards** to pin your Arduino core and libraries |
+| Learn from a working project | **Library examples** to edit a copy while keeping the original intact |
+| Review a proposed fix | **Assistant** to inspect the changes before applying them |
 
 ## Features
 
@@ -55,9 +54,9 @@ Take the files from [Releases](https://github.com/anand34577/kiln/releases).
 
 | Platform | File |
 | --- | --- |
-| Windows 10/11, 64-bit | `kiln-0.3.0-windows-x86_64-setup.exe` (installer) or `kiln-0.3.0-windows-x86_64.zip` (portable) |
-| Linux x86-64 | `kiln-0.3.0-linux-x86_64.tar.gz` |
-| macOS (Apple silicon, Intel) | `kiln-0.3.0-macos-*.tar.gz` |
+| Windows 10/11, 64-bit | `kiln-0.4.0-windows-x86_64-setup.exe` (installer) or `kiln-0.4.0-windows-x86_64.zip` (portable) |
+| Linux x86-64 | `kiln-0.4.0-linux-x86_64.tar.gz` |
+| macOS (Apple silicon) | `kiln-0.4.0-macos-aarch64.tar.gz` |
 
 The installer needs no administrator rights and can add a desktop shortcut and a `PATH`
 entry; both are optional. Uninstalling keeps your settings and projects. The portable ZIP
@@ -66,7 +65,7 @@ runs from any writable folder, including a USB stick, and can be moved later.
 The builds are not signed yet, so Windows SmartScreen and macOS Gatekeeper will warn the
 first time. Compare the download against `SHA256SUMS-windows.txt` in the release if you want
 to be sure it arrived intact. Windows is the platform tested by hand; the Linux and macOS
-archives are built and self-checked by the release workflow but have not been run there.
+archives are built and self-checked by the release workflow with no manual GUI testing recorded.
 
 Disk space: the Windows package unpacks to about 405 MB, of which 372 MB is the bundled
 toolchain. On first launch Kiln copies that toolchain into your user data folder, needing
@@ -116,10 +115,11 @@ AVR core's own Wire, SPI, EEPROM, SoftwareSerial and HID.
 
 ![Flash and RAM by symbol](assets/screenshots/screenshot-memory.png)
 
-The **Memory** view splits flash and RAM by symbol. **History** draws flash, RAM and build
-time over the last 30 builds and lists which symbols grew or shrank in bytes, so a build that
-costs 400 bytes is visible before it costs 4000. The build panel shows the change since the
-last build of the same target beside each figure.
+Open **History** and choose one board or environment. Kiln filters the last 30 recorded
+builds to that target, so switching from a Nano to a Mega won't distort the graph.
+Expand a row to see which symbols grew or shrank. **Copy measurements** gives you a
+spreadsheet-ready table of timestamps, flash, RAM and build times without project paths
+or symbol names. Open **Memory** for a breakdown of the current build.
 
 ## Serial, plots and debugging
 
@@ -130,7 +130,7 @@ last build of the same target beside each figure.
 - **Plotter** draws numbers the sketch prints, either `name:value` pairs or bare numbers.
 - **Debug** with F5 runs an AVR sketch on Kiln's own simulator: no board, no probe and no
   `avr-gdb`. Click beside a line number (or press F9) for a breakpoint, F5 to run to it, F10
-  to step to the next line, F11 into a call and Shift+F11 out. The editor marks the line the
+  to step to the next mapped line. With GDB, use F11 to step into a call and Shift+F11 to step out. The editor marks the line the
   program is on, and the panel shows pins, registers and the serial output. Breakpoints are
   kept with the session.
   With `avr-gdb` installed, **Simulator + GDB** debugs the same simulated board through it
@@ -181,8 +181,7 @@ worth knowing:
 | `debugger`, `debug_server` | The `avr-gdb` to use, and the `host:port` of a probe's GDB server |
 
 Each project keeps its own state in a `.kiln` folder: the build, the session, the recorded
-sizes and the stamps that make an unchanged verify instant. Delete that folder to start from
-nothing; nothing in it is needed to open the project.
+sizes and the stamps that make an unchanged verify instant. Keep this folder private. It may include unsaved work, build outputs and session data.
 
 ## Command line
 
@@ -224,7 +223,7 @@ Preferences > Tools shows where each tool was found. A damaged `settings.toml` i
 - [Third-party inventory](docs/THIRD-PARTY.md): every bundled tool and library, with versions
 - [Developing Kiln](docs/DEVELOPING.md): building from source, tests, packaging
 - [Architecture](docs/ARCHITECTURE.md), [technical decisions](docs/TECHNICAL_DECISIONS.md),
-  [interface guidelines](docs/UI_UX_GUIDELINES.md), [verification record](docs/PROJECT_AUDIT.md),
+  [interface guidelines](docs/UI_UX_GUIDELINES.md),
   [roadmap](docs/FEATURE_ROADMAP.md)
 
 ## Contributing

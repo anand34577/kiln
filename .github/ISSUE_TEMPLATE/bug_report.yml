@@ -13,7 +13,7 @@ body:
     attributes:
       label: Version
       description: The output of `kiln --version`, or what the About row says.
-      placeholder: kiln 0.3.0
+      placeholder: kiln 0.4.0
     validations:
       required: true
   - type: dropdown
@@ -67,8 +67,8 @@ body:
     attributes:
       label: Output
       description: |
-        Copy the Output tab, or run `kiln doctor` and paste it. Remove API keys,
-        tokens and anything private before pasting.
+        Include only the relevant error lines. Redact paths, device identifiers,
+        network names, API keys, tokens and other private data.
       render: text
   - type: checkboxes
     id: checks

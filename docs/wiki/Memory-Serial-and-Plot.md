@@ -21,7 +21,15 @@ Click a tile that belongs to your code to jump to the symbol. Hover for the exac
 The list beside the map is the same data with names, which is what you want when you are
 looking for one particular function rather than the shape of the whole program.
 
+![Flash usage by function in Kiln](../../assets/screenshots/screenshot-memory.png)
+
 ### History
+
+Choose a board or PlatformIO environment to isolate its builds. Use **Copy measurements**
+and paste into a spreadsheet to chart Unix timestamps, flash and RAM in bytes, and build
+time in milliseconds. Blank cells mean a measurement was unavailable. The clipboard
+omits paths, project names and symbols.
+
 
 **History** keeps the last 30 builds that had size data, and draws three trends: flash, RAM
 and how long the build took. Under the chart, each build expands to the symbols that changed
@@ -39,6 +47,8 @@ The history lives in `.kiln/history.json` inside the project. Delete it and the 
 again.
 
 ## Serial
+
+![Board selection and serial readings](../../assets/screenshots/screenshot-serial.png)
 
 **Serial** in the bottom dock opens the port at the speed in the header.
 
@@ -87,7 +97,7 @@ between a plot you can read and a plate of spaghetti.
 
 - **A0** sets what the analog input reads, from 0 to 1023, so a sketch that samples a sensor
   can be exercised without one.
-- The text box, labelled *Expected serial text (optional)*, is what the run waits for, such as
+- The text box, labelled **Expected serial text (optional)**, is what the run waits for, such as
   `led:1`. The run passes when the sketch prints it, and reports the output it captured when it
   does not.
 - **Build & simulate** starts the build and runs it; **Verify sketch** only compiles.

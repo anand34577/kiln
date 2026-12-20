@@ -4,6 +4,11 @@ What changed in each release, written for the person using the program rather th
 who wrote it. The repository's [CHANGELOG.md](https://github.com/anand34577/kiln/blob/main/CHANGELOG.md)
 has the same list with more detail.
 
+## 0.4.0
+
+Filter History by board and copy measurements into a spreadsheet. Search the user
+guides for a task or try the simulator walkthrough on the home page.
+
 ## 0.3.0, December 2026
 
 **Debugging without a debugger.** F5 used to need `avr-gdb` and a probe. It now runs the

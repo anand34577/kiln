@@ -94,9 +94,8 @@ kiln build --project path/to/project      # compile only
 `kiln doctor` exits with code 1 when the project cannot build, and prints the reason and the
 fix, so it works as a pre-flight check in automation.
 
-## What is not tested
+## Hardware checks
 
-Uploading has been exercised on Windows with a real Uno. The Linux and macOS packages build in
-CI but have not been run on those systems, and hardware debugging through a probe is untested
-in this release. If you hit one of those paths, an issue with the Output tab contents is
-genuinely useful.
+The release workflow checks builds on all three platforms. Physical uploads and probe
+debugging need separate testing. Before reporting a problem, remove usernames, local
+paths, network details and credentials from any excerpts.

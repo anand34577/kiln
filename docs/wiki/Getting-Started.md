@@ -9,9 +9,8 @@ only the first section is new.
 **Windows 10 or 11**
 
 1. Open [Releases](https://github.com/anand34577/kiln/releases) and download
-   `kiln-0.3.0-windows-x86_64-setup.exe`.
-2. Run it. Windows shows "Windows protected your PC" because the build is not signed. Choose
-   **More info**, then **Run anyway**.
+   `kiln-0.4.0-windows-x86_64-setup.exe`.
+2. The installer is unsigned. Check the source and checksum before running it.
 3. The installer asks where to put the program and whether to add a desktop shortcut and a
    `PATH` entry. Both are optional. It does not need administrator rights.
 4. Finish, then start **Kiln** from the Start menu or the shortcut.
@@ -21,7 +20,7 @@ you can write to, and run `kiln.exe` inside. A folder on a USB stick works too.
 
 **Linux and macOS**
 
-Download the archive for your platform, extract it, and run the `kiln` binary inside. On
+Download the Linux x86-64 or macOS Apple silicon archive, extract it, and run the `kiln` binary inside. On
 macOS the build is not notarized, so the first launch needs **Open** from the Finder context
 menu, or System Settings > Privacy & Security > **Open Anyway**.
 
@@ -86,8 +85,16 @@ If the port list stays empty, the board is not being seen by the system; see
 - **Settings** live in the platform's configuration folder, in `settings.toml`. On Windows
   that is `%APPDATA%\kiln\kiln\config\settings.toml`.
 - **Per-project state** lives in a `.kiln` folder beside the sketch: the build, the session,
-  the recorded sizes and the stamps that make an unchanged verify instant. Nothing in it is
-  needed to open the project, so deleting it is safe.
+  the recorded sizes and the stamps that speed up repeat builds. Keep it private.
+  Save any recovered edits before removing session data.
+
+## Before sharing a project
+
+When Kiln creates a Git repository and there is no existing `.gitignore`, it excludes
+local builds, secret headers named `arduino_secrets.h` and `kiln_secrets.h`, environment
+files, common private keys, logs and serial recordings. Keep `.env.example` free of
+real values. Existing ignore files and tracked files are unchanged. Review the staged
+diff and remove any credentials embedded in sketches or configuration files.
 
 ## Next
 

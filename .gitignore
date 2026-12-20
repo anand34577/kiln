@@ -15,3 +15,14 @@ compile_commands.json
 
 # Local working notes about what is left to do, not part of the project.
 REMAINING.md
+.env.*
+!.env.example
+arduino_secrets.h
+kiln_secrets.h
+*.krec
+*.p12
+*.jks
+*.keystore
+credentials*.json
+service-account*.json
+__pycache__/

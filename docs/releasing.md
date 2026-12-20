@@ -61,12 +61,12 @@ the workflow files. Branch pushes and pull requests run CI. A `v*` tag runs the 
 workflow and must match the `kiln-app` version exactly.
 
 ```sh
-git tag -a v0.3.0 -m "Kiln 0.3.0"
-git push origin v0.3.0
+git tag -a v0.4.0 -m "Kiln 0.4.0"
+git push origin v0.4.0
 ```
 
 **Pushing the tag publishes automatically after verification.** There is no manual publish step.
-Versions with a suffix like `v0.3.0-rc.1` publish as prereleases without replacing the latest
+Versions with a suffix like `v0.4.0-rc.1` publish as prereleases without replacing the latest
 stable download. Keep published tags immutable: for a fix, raise the version and tag again.
 
 The packages go onto a draft release rather than into the workflow's artifact storage. Release
@@ -146,14 +146,13 @@ only if size and SHA-256 match, never over an existing file, and Kiln never star
   downloads, not a release server that was taken over. A signature with a key built into Kiln
   would.
 - Local validation covered Windows only. The Linux and macOS archives are built and checked by
-  the workflow; nobody has run them on those platforms yet.
-- No release, Wiki or Pages site has been published from this workspace yet. The repository
-  now exists, so the remaining steps are the ones under "Publishing the documentation".
+  the workflow. Manual desktop and physical device testing are separate checks.
 
 ## Publishing the documentation
 
-The `Documentation` workflow builds the site and the Wiki pages on every push and fails only
-on a broken link or a failing generator test. Publishing is opt-in, because a repository whose
+The `Documentation` workflow builds the site and the Wiki pages on changes to the guides, assets,
+version or generator. Edit the sources under `docs/wiki` for user guides and `docs` for reference pages.
+The workflow replaces generated pages, the sidebar and the footer on each deployment. Publishing is opt-in, because a repository whose
 Pages site is not configured should not show a red run on every push:
 
 | Repository variable | Effect when set to `true` |

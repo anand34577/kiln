@@ -68,7 +68,7 @@ python -B tools/docs.py --check
 target/actionlint.exe .github/workflows/*.yml
 ```
 
-`docs/PROJECT_AUDIT.md` records what each gate covered on the last revision.
+Check the Actions run for the exact commit before relying on a test result.
 
 Some tests need real tools and networks and are ignored by default:
 
