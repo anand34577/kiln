@@ -1140,10 +1140,23 @@ async fn changes_are_staged_and_committed_from_the_panel() {
     git(&root, &["config", "commit.gpgsign", "false"]);
     app.state_mut().0.show_activity(Activity::Git);
     app.run_steps(3);
+    // The status arrives from a worker, so wait for the button rather than
+    // assuming it is drawn by the third frame: a slower machine is not a bug.
+    let wait_for = |app: &mut App, label: &str| {
+        for _ in 0..600 {
+            if app.query_by_label(label).is_some() {
+                return;
+            }
+            settle(app, 25);
+        }
+        panic!("{label} never appeared");
+    };
+    wait_for(&mut app, "Stage all");
     app.get_by_label("Stage all").click();
     settle_until(&mut app, |app| app.query_by_label("Stage all").is_none());
     app.state_mut().0.git.write_message("Read the sensors");
     app.run_steps(2);
+    wait_for(&mut app, "Commit staged");
     app.get_by_label("Commit staged").click();
     settle_until(&mut app, |app| {
         let state = &app.state().0;
