@@ -4,6 +4,21 @@ All notable changes to Kiln are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-12-20
+
+### Added
+
+- Choose a board or environment in History to compare its builds side by side in time.
+- Copy timestamps, flash, RAM and build times into a spreadsheet without sharing project paths or symbol names.
+- New Git projects with no ignore file exclude common secret headers, device recordings, logs and environment files by default.
+- Follow a visual tour and search the same user guides on Pages and the Wiki.
+
+### Fixed
+
+- The AVR simulator gives each Continue a fresh cycle budget, so delayed breakpoints can be reached.
+- Interrupted history writes no longer block later builds from recording measurements.
+- The Git panel test now waits for short asynchronous updates on Windows.
+
 ## [0.3.0] - 2026-12-20
 
 ### Added
