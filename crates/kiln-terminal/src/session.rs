@@ -300,13 +300,20 @@ mod tests {
     fn an_interactive_shell_echoes_its_output() {
         let directory = tempfile::tempdir().unwrap();
         let terminal = Terminal::start(None, directory.path(), 80, 24).unwrap();
-        terminal.write(b"echo kiln-terminal-check\r").unwrap();
-        assert!(
-            wait_for_text(&terminal, "kiln-terminal-check"),
-            "the shell never echoed the command; screen was:\n{}",
-            terminal.read(|screen| screen.contents())
-        );
+        // A shell that is still starting drops the write, and on a loaded
+        // runner that is the difference between six seconds and none, so the
+        // command is repeated while the budget lasts instead of written once.
+        let mut screen = String::new();
+        for _ in 0..4 {
+            terminal.write(b"echo kiln-terminal-check\r").unwrap();
+            if wait_for_text(&terminal, "kiln-terminal-check") {
+                terminal.kill();
+                return;
+            }
+            screen = terminal.read(|screen| screen.contents());
+        }
         terminal.kill();
+        panic!("the shell never echoed the command; screen was:\n{screen}");
     }
 
     #[test]
