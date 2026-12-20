@@ -141,5 +141,25 @@ only if size and SHA-256 match, never over an existing file, and Kiln never star
   would.
 - Local validation covered Windows only. The Linux and macOS archives are built and checked by
   the workflow; nobody has run them on those platforms yet.
-- No release, Wiki or Pages site has been published from this workspace, which has no Git
-  metadata or remote configured.
+- No release, Wiki or Pages site has been published from this workspace yet. The repository
+  now exists, so the remaining steps are the ones under "Publishing the documentation".
+
+## Publishing the documentation
+
+The `Documentation` workflow builds the site and the Wiki pages on every push and fails only
+on a broken link or a failing generator test. Publishing is opt-in, because a repository whose
+Pages site is not configured should not show a red run on every push:
+
+| Repository variable | Effect when set to `true` |
+| --- | --- |
+| `KILN_PUBLISH_DOCS` | Uploads the Pages artifact, deploys the site and pushes the generated pages to the Wiki |
+| `KILN_UPLOAD_DOCS_ARTIFACT` | Keeps the generated site as a downloadable artifact of the run |
+
+Set them under **Settings > Secrets and variables > Actions > Variables**. Before setting
+`KILN_PUBLISH_DOCS`, enable Pages with **GitHub Actions** as the source, and create one page in
+the Wiki by hand: a Wiki with no pages has no git repository to push to, and the workflow says
+so and stops.
+
+The artifact upload is off by default for a second reason: a free account has a small artifact
+storage quota, and a run that fills it makes every later workflow in the repository fail at its
+own upload step.
