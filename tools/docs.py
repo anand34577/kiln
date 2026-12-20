@@ -12,6 +12,7 @@ Usage:
     python tools/docs.py --serve     # build, then preview on http://localhost:8000
 """
 import argparse
+import shutil
 import html
 import json
 import re
@@ -24,7 +25,15 @@ OUT = ROOT / "target" / "docs"
 
 # Order matters: it is the navigation order of the site and the Wiki.
 PAGES = [
-    ("index", "Overview", ROOT / "README.md", "Home"),
+    ("index", "First sketch", ROOT / "docs/wiki/Home.md", "Home"),
+    ("install", "Getting started", ROOT / "docs/wiki/Getting-Started.md", "Getting-Started"),
+    ("boards", "Boards and cores", ROOT / "docs/wiki/Boards-and-Cores.md", "Boards-and-Cores"),
+    ("libraries", "Libraries", ROOT / "docs/wiki/Libraries.md", "Libraries"),
+    ("build", "Build and upload", ROOT / "docs/wiki/Building-and-Uploading.md", "Building-and-Uploading"),
+    ("debug", "Debugging", ROOT / "docs/wiki/Debugging.md", "Debugging"),
+    ("measure", "Memory and serial", ROOT / "docs/wiki/Memory-Serial-and-Plot.md", "Memory-Serial-and-Plot"),
+    ("help", "Troubleshooting", ROOT / "docs/wiki/Troubleshooting.md", "Troubleshooting"),
+    ("changes", "Changelog", ROOT / "docs/wiki/Changelog.md", "Changelog"),
     ("quick-start", "Quick start", ROOT / "docs" / "quick-start.md", "Quick-start"),
     ("mcp", "MCP and agents", ROOT / "docs" / "mcp.md", "MCP-and-agents"),
     ("plugins", "Plugins", ROOT / "docs" / "plugins.md", "Plugins"),
@@ -34,7 +43,6 @@ PAGES = [
     ("releasing", "Releasing and updates", ROOT / "docs" / "releasing.md", "Releasing-and-updates"),
     ("third-party", "Third-party inventory", ROOT / "docs" / "THIRD-PARTY.md", "Third-party-inventory"),
     ("developing", "Developing Kiln", ROOT / "docs" / "DEVELOPING.md", "Developing-Kiln"),
-    ("audit", "Verification record", ROOT / "docs" / "PROJECT_AUDIT.md", "Verification-record"),
     ("roadmap", "Roadmap", ROOT / "docs" / "FEATURE_ROADMAP.md", "Roadmap"),
 ]
 
@@ -70,15 +78,33 @@ def page_for(source):
     return None
 
 
+def destination_for(source, path):
+    if source.parent == ROOT / "docs/wiki":
+        for _, _, candidate, wiki_name in PAGES:
+            if wiki_name == path:
+                return candidate
+    return (source.parent / path).resolve()
+
+
 def rewrite_link(target, from_source, for_wiki):
     """Point a relative Markdown link at its published form."""
-    if re.match(r"^[a-z]+:", target, re.I) or target.startswith("#"):
+    scheme = urlsplit(target).scheme
+    if scheme and scheme not in ("https", "http", "mailto"):
+        return "#"
+    if scheme or target.startswith("#"):
         return target
     path, _, anchor = target.partition("#")
     if not path:
         return target
-    page = page_for((Path(from_source).parent / path))
+    dest = destination_for(Path(from_source), path)
+    if dest.parent == ROOT / "assets/screenshots":
+        if for_wiki:
+            return "https://raw.githubusercontent.com/anand34577/kiln/main/assets/screenshots/" + dest.name
+        return dest.name
+    page = page_for(dest)
     if page is None:
+        if dest.is_relative_to(ROOT):
+            return "https://github.com/anand34577/kiln/blob/main/" + dest.relative_to(ROOT).as_posix() + (f"#{anchor}" if anchor else "")
         return target
     if for_wiki:
         name = next(entry[3] for entry in PAGES if entry[0] == page)
@@ -88,7 +114,7 @@ def rewrite_link(target, from_source, for_wiki):
 
 INLINE = [
     (re.compile(r"`([^`]+)`"), lambda m: f"<code>{html.escape(m.group(1))}</code>"),
-    (re.compile(r"\*\*([^*]+)\*\*"), lambda m: f"<strong>{m.group(1)}</strong>"),
+    (re.compile(r"\*\*([^*]+)\*\*"), lambda m: f"<strong>{html.escape(m.group(1))}</strong>"),
 ]
 
 
@@ -104,13 +130,17 @@ def inline(text, from_source, for_wiki):
         text = pattern.sub(lambda m: keep(replace(m)), text)
 
     def link(match):
-        label, target = match.group(1), match.group(2)
+        image, label, target = match.groups()
         href = html.escape(rewrite_link(target, from_source, for_wiki), quote=True)
-        return keep(f'<a href="{href}">{label}</a>')
+        if image:
+            return keep(f'<img src="{href}" alt="{html.escape(label)}" loading="lazy">')
+        return keep(f'<a href="{href}">{html.escape(label)}</a>')
 
-    text = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", link, text)
+    text = re.sub(r"(!?)\[([^\]]+)\]\(([^)]+)\)", link, text)
     text = html.escape(text, quote=False)
-    return re.sub(r"\x00(\d+)\x00", lambda m: held[int(m.group(1))], text)
+    for i in reversed(range(len(held))):
+        text = text.replace(f"\x00{i}\x00", held[i])
+    return text
 
 
 def cells(row):
@@ -189,7 +219,11 @@ def render(markdown, from_source, for_wiki=False):
                         continue
                     break
                 depth = len(current.group(1))
-                content = inline(current.group(3), from_source, for_wiki)
+                parts = [current.group(3)]
+                while index + 1 < len(lines) and re.match(r"^\s+\S", lines[index + 1]) and not re.match(r"^\s+([-*]|\d+\.)\s", lines[index + 1]):
+                    index += 1
+                    parts.append(lines[index].strip())
+                content = inline(" ".join(parts), from_source, for_wiki)
                 if depth > stack[-1]:
                     stack.append(depth)
                     out.append(f"<{tag}>")
@@ -250,9 +284,9 @@ def check(pages=PAGES, verbose=True):
         text = path.read_text(encoding="utf-8")
         for target in links(text):
             parts = urlsplit(target)
-            if parts.scheme or target.startswith("#"):
+            if parts.scheme:
                 continue
-            destination = (path.parent / parts.path).resolve()
+            destination = destination_for(path, parts.path) if parts.path else path
             if not destination.exists():
                 problems.append(f"{shown(path)}: {target} does not exist")
                 continue
@@ -282,12 +316,19 @@ def search_index(pages):
         html_text, headings = pages[name]
         text = re.sub(r"<[^>]+>", " ", html_text)
         text = html.unescape(re.sub(r"\s+", " ", text)).strip()
+        sections = []
+        for block in re.split(r'(?=<h[1-6] id=")', html_text):
+            anchor = re.match(r'<h[1-6] id="([^"]+)"', block)
+            if anchor:
+                content = html.unescape(re.sub(r"<[^>]+>", " ", block))
+                sections.append([anchor.group(1), " ".join(content.lower().split())])
         rows.append(
             {
+                "sections": sections,
                 "page": name,
                 "title": title,
                 "headings": [heading["text"] for heading in headings],
-                "text": text[:4000],
+                "text": text,
             }
         )
     return rows
@@ -295,9 +336,9 @@ def search_index(pages):
 
 STYLE = """\
 :root { color-scheme: light dark; --fg:#22252a; --muted:#5c636e; --bg:#fbfaf8;
-  --surface:#fff; --line:#e3e0da; --accent:#b4622d; }
+  --surface:#fff; --line:#e3e0da; --accent:#934012; }
 @media (prefers-color-scheme: dark) { :root { --fg:#e8e6e3; --muted:#a2a8b1;
-  --bg:#17191c; --surface:#1e2126; --line:#2f343a; --accent:#d98751; } }
+  --bg:#17191c; --surface:#1e2126; --line:#2f343a; --accent:#ffb477; } }
 * { box-sizing: border-box; }
 body { margin:0; background:var(--bg); color:var(--fg);
   font:16px/1.6 -apple-system, "Segoe UI", Inter, system-ui, sans-serif; }
@@ -340,10 +381,39 @@ hr { border:0; border-top:1px solid var(--line); margin:2em 0; }
   background:var(--surface); color:inherit; padding:8px 10px; border-radius:6px;
   cursor:pointer; margin-bottom:6px; }
 .results small { color:var(--muted); display:block; }
+html { scroll-padding-top:85px; }
+header .bar { min-height:64px; }
+.brand { display:flex; gap:9px; align-items:center; font-size:20px; font-weight:700; color:inherit; text-decoration:none; }
+.brand img { width:32px; }
+.download { color:#211a14; background:#ffae64; font-size:14px; padding:7px 14px; border-radius:6px; font-weight:650; text-decoration:none; }
+header input { font:inherit; font-size:14px; width:min(32vw,340px); }
+nav { position:sticky; top:82px; max-height:calc(100vh - 96px); overflow:auto; align-self:start; }
+nav a.active { box-shadow:inset 3px 0 var(--accent); }
+nav li:nth-child(12) { margin-top:14px; border-top:1px solid var(--line); padding-top:14px; }
+main { overflow-wrap:anywhere; }
+main img { display:block; width:100%; border-radius:9px; border:1px solid var(--line); }
+main ol { padding-left:1.6em; }
+main li { margin:.45em 0; }
+main li::marker { color:var(--accent); font-weight:700; }
+main a { text-underline-offset:3px; }
+main p { max-width:76ch; }
+h1 { font-size:clamp(29px,3vw,42px); letter-spacing:-.035em; }
+h1 + p { color:var(--muted); font-size:18px; }
+:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+.anchor:focus-visible { opacity:1; }
+.results button:hover { border-color:var(--accent); }
+#menu { display:none; }
 @media (max-width:820px) {
-  .layout { grid-template-columns:1fr; }
-  nav ul { display:flex; flex-wrap:wrap; gap:4px; }
-  header input { width:150px; }
+  .layout { grid-template-columns:1fr; padding:16px; gap:12px; }
+  nav { position:static; max-height:none; }
+  header .bar { gap:8px; flex-wrap:wrap; padding:8px 14px; }
+  header input { order:4; width:100%; }
+  .download { margin-left:auto; }
+  #menu { display:block; color:inherit; border:1px solid var(--line); background:var(--surface); padding:7px; border-radius:5px; }
+  #menu[aria-expanded=false] { color:var(--accent); }
+  body:has(#menu[aria-expanded=false]) nav { display:none; }
+  html { scroll-padding-top:116px; }
+  table { display:block; overflow:auto; }
 }
 """
 
@@ -351,7 +421,7 @@ hr { border:0; border-top:1px solid var(--line); margin:2em 0; }
 def page_html(name, title, body, active):
     nav = "\n".join(
         f'<li><a href="{entry[0]}.html"'
-        + (' class="active"' if entry[0] == active else "")
+        + (' class="active" aria-current="page"' if entry[0] == active else "")
         + f">{html.escape(entry[1])}</a></li>"
         for entry in PAGES
     )
@@ -361,14 +431,17 @@ def page_html(name, title, body, active):
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{html.escape(title)} · {TITLE}</title>
+<link rel="icon" href="kiln.png">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header><div class="bar"><strong>Kiln</strong>
-<input id="q" type="search" placeholder="Search the documentation" aria-label="Search">
+<header><div class="bar"><a class="brand" href="index.html"><img src="kiln.png" alt="">Kiln</a>
+<button id="menu" aria-controls="guides" aria-expanded="true">Guides</button>
+<input id="q" type="search" placeholder="Search guides   /" aria-label="Search">
+<a class="download" href="https://github.com/anand34577/kiln/releases/latest">Download</a>
 </div></header>
 <div class="layout">
-<nav><ul>
+<nav id="guides" aria-label="Guides"><ul>
 {nav}
 </ul>
 <p class="muted">Kiln {version_line()}</p></nav>
@@ -379,6 +452,7 @@ def page_html(name, title, body, active):
 </div>
 </main>
 </div>
+<script src="index.js"></script>
 <script src="search.js"></script>
 </body>
 </html>
@@ -392,20 +466,28 @@ def version_line():
 
 
 SEARCH = """\
+const menu = document.getElementById("menu");
+menu.setAttribute("aria-expanded", "false");
+menu.onclick = () => menu.setAttribute("aria-expanded", String(menu.getAttribute("aria-expanded") !== "true"));
 const input = document.getElementById('q');
 const results = document.getElementById('results');
 const page = document.getElementById('page');
-let index = [];
-fetch('search-index.json').then(r => r.json()).then(rows => { index = rows; });
+const index = window.kilnIndex;
+input.addEventListener("keydown", event => {
+  if (event.key === "Escape") { input.value = ""; input.dispatchEvent(new Event("input")); }
+});
+document.addEventListener("keydown", event => {
+  if (event.key === "/" && document.activeElement !== input) { event.preventDefault(); input.focus(); }
+});
 input.addEventListener('input', () => {
   const query = input.value.trim().toLowerCase();
-  results.innerHTML = '';
+  results.replaceChildren();
   if (query.length < 2) { results.hidden = true; page.hidden = false; return; }
   const hits = [];
   for (const row of index) {
-    const haystack = (row.title + ' ' + row.headings.join(' ') + ' ' + row.text).toLowerCase();
+    const haystack = row.text.toLowerCase();
     const at = haystack.indexOf(query);
-    if (at === -1) continue;
+    if (at === -1 && !row.title.toLowerCase().includes(query)) continue;
     hits.push({row, at: haystack.lastIndexOf(' ', Math.max(0, at)) + 1});
   }
   results.hidden = false;
@@ -413,9 +495,17 @@ input.addEventListener('input', () => {
   for (const {row, at} of hits.slice(0, 20)) {
     const item = document.createElement('li');
     const button = document.createElement('button');
-    button.innerHTML = '<strong>' + row.title + '</strong><small>' +
-      row.text.slice(at, at + 140) + '…</small>';
-    button.onclick = () => { location.href = row.page + '.html'; };
+    const heading = document.createElement("strong");
+    heading.textContent = row.title;
+    const excerpt = document.createElement("small");
+    excerpt.textContent = row.text.slice(at, at + 140) + "…";
+    button.append(heading, excerpt);
+    button.onclick = () => {
+      const section = row.sections.find(([, text]) => text.includes(query));
+      input.value = "";
+      input.dispatchEvent(new Event("input"));
+      location.href = row.page + ".html" + (section ? "#" + section[0] : "");
+    };
     item.appendChild(button);
     results.appendChild(item);
   }
@@ -436,8 +526,13 @@ def write(site, pages):
         (site / f"{name}.html").write_text(
             page_html(name, title, body, name), encoding="utf-8"
         )
+    for name in ["editor", "memory", "serial"]:
+        source = ROOT / f"assets/screenshots/screenshot-{name}.png"
+        shutil.copyfile(source, site / source.name)
+    shutil.copyfile(ROOT / "assets/icon/kiln-64.png", site / "kiln.png")
     (site / "style.css").write_text(STYLE, encoding="utf-8")
     (site / "search.js").write_text(SEARCH, encoding="utf-8")
+    (site / "index.js").write_text("window.kilnIndex = " + json.dumps(search_index(pages)) + ";", encoding="utf-8")
     (site / "search-index.json").write_text(
         json.dumps(search_index(pages), indent=1) + "\n", encoding="utf-8"
     )
@@ -448,20 +543,10 @@ def write_wiki(wiki):
     """Mirror the pages as Wiki Markdown, keeping their own link style."""
     wiki.mkdir(parents=True, exist_ok=True)
     for name, _, path, wiki_name in PAGES:
-        if name == "index":
-            continue
         text = path.read_text(encoding="utf-8")
-        first, _, rest = text.partition("\n")
-        markdown = _rewrite_markdown(rest, path)
-        (wiki / f"{wiki_name}.md").write_text(
-            f"# {plain(first.lstrip('# ').strip())}\n\n{markdown}", encoding="utf-8"
-        )
-    home = "\n".join(f"- [[{plain(entry[1])}|{entry[3]}]]" for entry in PAGES)
-    overview = (ROOT / "README.md").read_text(encoding="utf-8")
-    (wiki / "Home.md").write_text(
-        f"{_rewrite_markdown(overview, ROOT / 'README.md')}\n\n## Guides\n\n{home}\n",
-        encoding="utf-8",
-    )
+        (wiki / f"{wiki_name}.md").write_text(_rewrite_markdown(text, path), encoding="utf-8")
+    for part in ["_Sidebar.md", "_Footer.md"]:
+        shutil.copyfile(ROOT / "docs/wiki" / part, wiki / part)
 
 
 def _rewrite_markdown(text, from_source):

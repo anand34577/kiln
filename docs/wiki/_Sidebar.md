@@ -12,6 +12,9 @@
 - [Debugging](Debugging)
 - [Memory, serial and the plotter](Memory-Serial-and-Plot)
 
+- [Dashboard and daily workflows](Quick-start)
+- [MCP and agents](MCP-and-agents)
+
 **Elsewhere**
 
 - [Changelog](Changelog)

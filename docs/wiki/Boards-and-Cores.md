@@ -16,14 +16,13 @@ what the compiler actually uses (`arduino:avr:uno` for a Uno).
 
 ## What is ready offline
 
-On Windows the package includes the AVR core and the compiler, so these build with no network:
+The packaged AVR core and compiler support offline builds with these boards and libraries.
 
-- Arduino Uno, Nano, Nano Every, Mega, Leonardo, Micro, Pro Mini, and the rest of the AVR
+- Arduino Uno R3, classic Nano, Mega, Leonardo, Micro, Pro Mini, and the rest of the AVR
   family the core lists
 - The libraries listed in [Libraries](Libraries)
 
-Everything else, including ESP32, ESP8266, RP2040 and the SAMD/SAM boards, shows **needs
-download** until its core is installed.
+The Nano Every needs the separate megaAVR core. Other families, including ESP32, ESP8266, RP2040 and the SAMD/SAM boards, show **needs download** until their cores are installed.
 
 ## Installing support for another board
 
@@ -74,9 +73,6 @@ instead of downloading it.
 
 ## Pins
 
-**Pins** in the left rail lists every pin the sketch uses, what uses it, and any conflict,
-such as two libraries both driving pin 9. It reads the sketch and the libraries, so it works
-before a build.
-
-This is the quickest way to answer "can I use pin 2 for this button" without reading the
-library sources.
+**Pins** scans the project for pin assignments and possible conflicts before you build.
+Check the board pinout and library documentation before wiring. Dynamic assignments and
+pins used inside dependencies can escape a static scan.

@@ -12,6 +12,7 @@
 
 # What must never be converted or diffed as text.
 *.png  binary
+*.gif  binary
 *.ico  binary
 *.jpg  binary
 *.webp binary

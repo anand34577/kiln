@@ -69,4 +69,4 @@ Written from the point of view of someone who spends the whole day in it.
 
 ## Verification
 
-See [the audit](PROJECT_AUDIT.md) for the current evidence and limits.
+See the [release notes](https://github.com/anand34577/kiln/releases) for shipped changes.

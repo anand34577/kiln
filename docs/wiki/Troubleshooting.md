@@ -8,7 +8,7 @@ Find the sentence you are looking at in the first column, and do what the second
 | --- | --- |
 | "The bundled toolchain is still being prepared" | The copy is running. Wait for the progress row in **Toolchains**; builds start when it finishes. The first copy takes a few seconds and about 340 MB. |
 | "Setup failed" | The copy stopped, usually from a full disk or an antivirus holding a file. Free some space, then choose **Retry setup** in **Toolchains**. If it fails again, set another Arduino CLI path in **Preferences > Tools**. |
-| Windows: "Windows protected your PC" | The build is not signed. Choose **More info**, then **Run anyway**. The same applies to macOS, where the first launch needs **Open Anyway** in System Settings > Privacy & Security. |
+| Windows: "Windows protected your PC" | The installer is unsigned. Check the release source and SHA256SUMS. Stop if the source or checksum is unexpected. |
 | The window opens and closes | Start it from a terminal (`kiln`) so the message it prints is visible, and open an issue with that text. |
 | "Preferences could not be read" | The `settings.toml` was damaged. Kiln keeps it as `settings.invalid.toml` and starts with defaults, so nothing is lost except the settings. |
 

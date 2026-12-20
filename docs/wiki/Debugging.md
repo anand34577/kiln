@@ -17,12 +17,14 @@ simulated Uno, so you do not need a second board, a probe, or any debugger insta
 2. Press **F9**, or click just left of the line number. A red dot appears in the gutter.
 3. Press **F5**. The first time, the sketch is compiled with debug information; after that an
    unchanged sketch starts immediately.
-4. The program runs until it reaches your line, then the editor marks that line and the Debug
+4. Press **F5** again to continue from the first instruction. At the breakpoint the Debug
    panel shows where it is.
 5. Press **F10** to run the next line. The marker moves. Press **F5** to carry on until the
    breakpoint is hit again.
 
-That loop, breakpoint and step, is most of what debugging a sketch needs.
+Each **Continue** runs for up to 32 million cycles by default, about two seconds of
+simulated time on a 16 MHz Uno. If the cycle limit appears before your breakpoint,
+press **F5** again to continue from the current instruction.
 
 ## The keys
 
@@ -30,9 +32,9 @@ That loop, breakpoint and step, is most of what debugging a sketch needs.
 | --- | --- |
 | F5 | Start debugging, or continue to the next breakpoint |
 | F9 | Put or remove a breakpoint on the caret's line |
-| F10 | Step to the next line, running calls whole |
-| F11 | Step into the function on this line |
-| Shift+F11 | Step out of the current function |
+| F10 | Step to the next mapped line. GDB can step over calls |
+| F11 | Step one mapped line, or step into a call with GDB |
+| Shift+F11 | Continue in the built-in simulator, or step out with GDB |
 | F6 | Pause a running program |
 | Shift+F5 | Stop debugging |
 

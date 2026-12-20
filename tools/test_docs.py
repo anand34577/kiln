@@ -16,6 +16,14 @@ class ConvertTest(unittest.TestCase):
         self.assertIn('id="build-it"', html)
         self.assertIn('id="build-it-1"', html)
 
+    def test_guide_images_and_multiline_steps(self):
+        home = docs.ROOT / "docs/wiki/Home.md"
+        page, _ = self.render("1. [Install](Getting-Started)\n   then open Blink.\n2. Verify.\n", home)
+        self.assertIn('href="install.html">Install</a> then open Blink.</li>', page)
+        page, _ = self.render("![Editor](../../assets/screenshots/screenshot-editor.png)", home)
+        self.assertIn('<img src="screenshot-editor.png"', page)
+        self.assertNotIn("<iframe>", self.render("**<iframe>**")[0])
+
     def test_a_table_becomes_a_table(self):
         html, _ = self.render("| Tool | Risk |\n| --- | --- |\n| `compile` | Write |\n")
         self.assertIn("<table><thead><tr>", html)
@@ -46,6 +54,10 @@ class ConvertTest(unittest.TestCase):
         self.assertIn('href="developing.html#verify"', html)
         html, _ = self.render("[guide](DEVELOPING.md)\n", for_wiki=True)
         self.assertIn('href="Developing-Kiln"', html)
+
+    def test_unsafe_links_are_neutralized(self):
+        page, _ = self.render("[example](javascript:ignored)")
+        self.assertIn('href="#"', page)
 
     def test_external_links_are_left_alone(self):
         html, _ = self.render("[site](https://example.org/a?b=1)\n")

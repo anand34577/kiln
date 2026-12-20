@@ -1,47 +1,28 @@
-# Kiln
+# Build and test your first sketch
 
-Kiln is a desktop program for Arduino and PlatformIO projects. It builds the sketch, uploads
-it to a board, shows what the program costs in flash and RAM, draws the serial port, and can
-step through the program on a simulated board when you have no hardware on the desk.
+Kiln brings the editor, compiler, simulator and serial monitor into one desktop window.
+Start with an Arduino Uno sketch. You can run this first test offline without a board.
 
-It runs on Windows 10 and 11, Linux and macOS.
+1. [Download Kiln](https://github.com/anand34577/kiln/releases/latest) and let the bundled tools finish setting up.
+2. Choose **Try Blink** and leave **Arduino Uno** selected.
+3. Open **Tests**, enter `led:1` under **Expected serial text** and choose **Build & simulate**.
+4. Look for a pass. Change the expected text to `led:2` and repeat to see how a failed test looks.
 
-## If you have five minutes
+![The Kiln editor showing a compiled sketch and memory usage](../../assets/screenshots/screenshot-editor.png)
 
-1. Install Kiln from [Releases](https://github.com/anand34577/kiln/releases) and start it.
-2. On the start screen, choose **Try Blink**. A working sketch opens.
-3. Press **Verify** in the header. The Output tab shows the compiler and ends with the size
-   of the program.
-4. Open **Memory** in the bottom dock. The treemap shows what the sketch uses.
+## What would you like to do?
 
-That path needs no board, no cable, no terminal and, on Windows, no network.
+| Goal | Guide |
+| --- | --- |
+| Install Kiln and connect a real board | [Getting started](Getting-Started) |
+| Choose a processor or pin a version | [Boards and cores](Boards-and-Cores) |
+| Try a sensor example without changing the original | [Libraries](Libraries) |
+| Send firmware to a device | [Building and uploading](Building-and-Uploading) |
+| Pause a sketch and inspect its state | [Debugging](Debugging) |
+| Track firmware growth and graph readings | [Memory, serial and the plotter](Memory-Serial-and-Plot) |
+| Ask for a code review or test | [MCP and agents](../mcp.md) |
+| Resolve a missing port or failed upload | [Troubleshooting](Troubleshooting) |
 
-## What each part of the window is
+## More from Kiln
 
-- **The left rail** switches the side panel: Explorer, Search, Outline, Source control,
-  Debug, Boards, Pins and Tools.
-- **The middle** is the editor. The gutter on its left holds breakpoints.
-- **The header** has the board, the port, and the two actions that matter most: **Verify**
-  and **Upload**.
-- **The bottom dock** has Output, Problems, Serial, Plotter, Memory, Terminal, Tests and
-  History.
-- **Ctrl+K** opens the command palette, which reaches everything else by name.
-
-## Where to go next
-
-- [Getting started](Getting-Started): install, first run, first sketch, first upload.
-- [Boards and cores](Boards-and-Cores): pick a board, install support for one, pin versions.
-- [Libraries](Libraries): the library browser, examples, and what ships offline.
-- [Building and uploading](Building-and-Uploading): verify, rebuild, upload, and what the
-  output means.
-- [Debugging](Debugging): breakpoints, stepping, and the simulator.
-- [Memory, serial and the plotter](Memory-Serial-and-Plot): what fills the chip and what the
-  board is saying.
-- [Troubleshooting](Troubleshooting): the messages you are most likely to meet, and the fix
-  for each.
-- [Changelog](Changelog): what changed in each release.
-
-## If you want to work on Kiln itself
-
-Read [CONTRIBUTING.md](https://github.com/anand34577/kiln/blob/main/CONTRIBUTING.md) in the
-repository. It covers the toolchain, the commands CI runs, the crate layout and the style.
+Explore the [dashboard and daily workflows](../quick-start.md) or see [what changed](Changelog).

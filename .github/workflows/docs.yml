@@ -2,9 +2,9 @@ name: Documentation
 on:
   push:
     branches: ['**']
-    paths: ['docs/**', 'README.md', 'tools/docs.py', 'tools/test_docs.py', '.github/workflows/docs.yml']
+    paths: ['docs/**', 'assets/screenshots/**', 'assets/icon/kiln-64.png', 'Cargo.toml', 'README.md', 'tools/docs.py', 'tools/test_docs.py', '.github/workflows/docs.yml']
   pull_request:
-    paths: ['docs/**', 'README.md', 'tools/docs.py', 'tools/test_docs.py', '.github/workflows/docs.yml']
+    paths: ['docs/**', 'assets/screenshots/**', 'assets/icon/kiln-64.png', 'Cargo.toml', 'README.md', 'tools/docs.py', 'tools/test_docs.py', '.github/workflows/docs.yml']
   workflow_dispatch:
 
 permissions:
@@ -86,7 +86,7 @@ jobs:
           cd wiki
           git config user.name 'github-actions[bot]'
           git config user.email 'github-actions[bot]@users.noreply.github.com'
-          git add -A
+          git add -- *.md
           if git diff --cached --quiet; then
             echo "The Wiki is already up to date."
             exit 0
