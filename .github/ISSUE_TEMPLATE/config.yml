@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security problem
+    url: https://github.com/anand34577/kiln/security/advisories/new
+    about: Report a vulnerability privately instead of opening an issue.
+  - name: A question about using Kiln
+    url: https://github.com/anand34577/kiln/wiki
+    about: The wiki covers installation, building, uploading and debugging.

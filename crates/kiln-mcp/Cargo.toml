@@ -1,0 +1,24 @@
+[package]
+name = "kiln-mcp"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+kiln-build = { path = "../kiln-build" }
+kiln-core = { path = "../kiln-core" }
+kiln-insight = { path = "../kiln-insight" }
+kiln-project = { path = "../kiln-project" }
+kiln-sim = { path = "../kiln-sim" }
+kiln-serial = { path = "../kiln-serial" }
+rmcp.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

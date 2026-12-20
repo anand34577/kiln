@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Kiln banner</title>
+<style>
+  @font-face {
+    font-family: 'Inter';
+    src: url('../fonts/Inter-Variable.ttf') format('truetype-variations');
+    font-weight: 100 900;
+  }
+  @font-face {
+    font-family: 'JetBrains Mono';
+    src: url('../fonts/JetBrainsMono-Variable.ttf') format('truetype-variations');
+    font-weight: 100 800;
+  }
+  html, body { margin: 0; width: 1600px; height: 400px; overflow: hidden; }
+  body {
+    font-family: 'Inter', system-ui, sans-serif;
+    color: #e9ebf0;
+    background:
+      radial-gradient(760px 420px at 88% 12%, rgba(95, 224, 198, .16), transparent 62%),
+      radial-gradient(620px 380px at 4% 108%, rgba(180, 184, 255, .14), transparent 60%),
+      #0b0c10;
+    position: relative;
+  }
+  /* A faint board grid, the same idea as the start screen's illustration. */
+  .grid {
+    position: absolute; inset: 0;
+    background-image:
+      linear-gradient(to right, rgba(255,255,255,.045) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(255,255,255,.045) 1px, transparent 1px);
+    background-size: 32px 32px;
+    background-position: -1px -1px;
+  }
+  .grid::after {
+    content: ''; position: absolute; inset: 0;
+    background: radial-gradient(120% 130% at 18% 52%, transparent 26%, rgba(11,12,16,.92) 82%);
+  }
+  .row { position: absolute; inset: 0; display: flex; align-items: center; padding: 0 64px; box-sizing: border-box; }
+  .left { width: 660px; flex: none; }
+  .brand { display: flex; align-items: center; gap: 20px; }
+  .mark { width: 86px; height: 86px; flex: none; filter: drop-shadow(0 10px 26px rgba(95,224,198,.16)); }
+  h1 {
+    font-size: 82px; line-height: 1; margin: 0; font-weight: 800; letter-spacing: -.035em;
+  }
+  .pitch {
+    margin: 22px 0 0; font-size: 25px; line-height: 1.4; color: #a7aebb; max-width: 560px;
+    letter-spacing: -.01em;
+  }
+  .chips { display: flex; gap: 10px; margin-top: 26px; }
+  .chip {
+    font-size: 14px; letter-spacing: .01em; color: #cfd4dd;
+    border: 1px solid rgba(255,255,255,.14); border-radius: 999px;
+    padding: 7px 14px; background: rgba(255,255,255,.035);
+  }
+  .chip b { color: #5fe0c6; font-weight: 600; }
+  /* The real window, cropped, bleeding off the right edge. */
+  .shot {
+    position: absolute; right: -118px; top: 44px; width: 860px;
+    border-radius: 14px; overflow: hidden;
+    border: 1px solid rgba(255,255,255,.12);
+    box-shadow: 0 48px 90px rgba(0,0,0,.62), 0 2px 0 rgba(255,255,255,.05) inset;
+    transform: perspective(1600px) rotateY(-4deg) rotateX(1.2deg);
+    transform-origin: left center;
+  }
+  .shot img { display: block; width: 100%; }
+  .fade {
+    position: absolute; inset: 0; pointer-events: none;
+    background: linear-gradient(90deg, rgba(11,12,16,.86) 0%, rgba(11,12,16,.28) 22%, transparent 44%);
+  }
+</style>
+</head>
+<body>
+  <div class="grid"></div>
+  <div class="row">
+    <div class="left">
+      <div class="brand">
+        <svg class="mark" viewBox="0 0 1024 1024" aria-hidden="true">
+          <defs>
+            <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stop-color="#1e2133"/><stop offset="1" stop-color="#0c0d15"/>
+            </linearGradient>
+            <linearGradient id="ink" gradientUnits="userSpaceOnUse" x1="300" y1="240" x2="720" y2="780">
+              <stop offset="0" stop-color="#b4b8ff"/><stop offset="1" stop-color="#5fe0c6"/>
+            </linearGradient>
+          </defs>
+          <rect width="1024" height="1024" rx="232" fill="url(#tile)"/>
+          <rect x="5" y="5" width="1014" height="1014" rx="228" fill="none" stroke="#ffffff" stroke-opacity="0.09" stroke-width="4"/>
+          <g fill="none" stroke="url(#ink)" stroke-width="88" stroke-linecap="round">
+            <path d="M354 282 V742"/><path d="M462 425 L684 286"/><path d="M462 598 L684 738"/>
+          </g>
+        </svg>
+        <h1>Kiln</h1>
+      </div>
+      <p class="pitch">Build, inspect and debug Arduino sketches without leaving the desktop.</p>
+      <div class="chips">
+        <span class="chip"><b>Offline</b> AVR toolchain</span>
+        <span class="chip"><b>F5</b> built-in debugger</span>
+        <span class="chip"><b>Instant</b> verify</span>
+      </div>
+    </div>
+  </div>
+  <div class="shot">
+    <img src="../screenshots/screenshot-editor.png" alt="">
+    <div class="fade"></div>
+  </div>
+</body>
+</html>

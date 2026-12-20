@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-label="Kiln">
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1e2133"/>
+      <stop offset="1" stop-color="#0c0d15"/>
+    </linearGradient>
+    <!-- User space, so the vertical stroke is not left out: a straight line has
+         no bounding box of its own, and an object-bounding-box gradient on it
+         paints nothing. -->
+    <linearGradient id="mark" gradientUnits="userSpaceOnUse" x1="300" y1="240" x2="720" y2="780">
+      <stop offset="0" stop-color="#b4b8ff"/>
+      <stop offset="1" stop-color="#5fe0c6"/>
+    </linearGradient>
+    <filter id="soft" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="18"/>
+    </filter>
+  </defs>
+  <rect width="1024" height="1024" rx="232" fill="url(#tile)"/>
+  <rect x="5" y="5" width="1014" height="1014" rx="228" fill="none" stroke="#ffffff" stroke-opacity="0.09" stroke-width="4"/>
+  <g fill="none" stroke="url(#mark)" stroke-width="84" stroke-linecap="round" filter="url(#soft)" opacity="0.45">
+    <path d="M354 282 V742"/>
+    <path d="M462 425 L684 286"/>
+    <path d="M462 598 L684 738"/>
+  </g>
+  <g fill="none" stroke="url(#mark)" stroke-width="88" stroke-linecap="round">
+    <path d="M354 282 V742"/>
+    <path d="M462 425 L684 286"/>
+    <path d="M462 598 L684 738"/>
+  </g>
+</svg>

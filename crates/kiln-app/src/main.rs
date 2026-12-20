@@ -1,0 +1,387 @@
+mod app;
+mod assistant;
+mod bench;
+mod completion;
+mod components;
+mod debugger;
+mod dialogs;
+mod dock;
+mod editor;
+mod examples;
+mod firmware;
+#[cfg(test)]
+mod gallery;
+mod history;
+mod icons;
+mod insight;
+mod lab;
+mod language;
+mod lines;
+mod monitor;
+mod packages;
+mod panels;
+mod plugins;
+mod providers;
+mod report;
+mod review;
+mod second;
+mod session;
+mod simulator;
+mod source_control;
+mod stamp;
+mod starters;
+mod studio;
+mod syntax;
+mod terminal;
+mod theme;
+mod titlebar;
+mod transport;
+mod updates;
+mod views;
+mod welcome;
+
+use std::path::{Path, PathBuf};
+
+use anyhow::{anyhow, Context, Result};
+use app::KilnApp;
+use clap::{Args, Parser, Subcommand};
+use kiln_core::{EventBus, JobManager, Settings, SettingsStore};
+use kiln_mcp::{serve_stdio, ApprovalPolicy, ToolRegistry};
+use kiln_project::Project;
+use kiln_serial::{PortArbiter, SerialService};
+use serde_json::{json, Map, Value};
+
+const WINDOW_TITLE: &str = "Kiln";
+const MIN_WINDOW: [f32; 2] = [940.0, 620.0];
+
+/// Window and taskbar icon, generated from `tools/make-icon.py`.
+fn window_icon() -> egui::IconData {
+    egui::IconData {
+        rgba: include_bytes!("../../../assets/icon/kiln-128.rgba").to_vec(),
+        width: 128,
+        height: 128,
+    }
+}
+
+#[derive(Debug, Parser)]
+#[command(
+    name = "kiln",
+    version,
+    about = "Kiln — a native workbench for Arduino and PlatformIO"
+)]
+struct Cli {
+    /// Open this project in the desktop app.
+    #[arg(long)]
+    project: Option<PathBuf>,
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+#[derive(Debug, Subcommand)]
+enum Command {
+    /// Expose workspace tools over the Model Context Protocol.
+    Mcp(McpArgs),
+    /// Compile a project, optionally flashing it after a successful build.
+    Build(BuildArgs),
+    /// List targets reported by the project's toolchain.
+    Boards(ProjectArgs),
+    /// List detected serial ports.
+    Ports(ProjectArgs),
+    /// Check that the toolchain, board, port and sketch are ready.
+    Doctor(ReportArgs),
+    /// Show the pins a project uses and any conflicts.
+    Pins(ReportArgs),
+    /// Show what fills flash and RAM in the last build.
+    Memory(ReportArgs),
+    /// Explain an ESP crash or compiler output read from standard input.
+    Explain(ReportArgs),
+    /// Run any workspace tool and print its JSON result.
+    Call(CallArgs),
+}
+
+#[derive(Debug, Args)]
+struct ProjectArgs {
+    #[arg(long)]
+    project: PathBuf,
+}
+
+#[derive(Debug, Args)]
+struct ReportArgs {
+    #[arg(long, default_value = ".")]
+    project: PathBuf,
+    /// Print JSON for scripts and agents.
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Debug, Args)]
+struct CallArgs {
+    /// Tool name. Leave it out to list the tools.
+    tool: Option<String>,
+    /// Arguments as a JSON object.
+    #[arg(default_value = "{}")]
+    arguments: String,
+    #[arg(long, default_value = ".")]
+    project: PathBuf,
+    /// Permit a dangerous tool, for example --allow upload. Repeatable.
+    #[arg(long = "allow")]
+    allow: Vec<String>,
+}
+
+#[derive(Debug, Args)]
+struct McpArgs {
+    #[arg(long)]
+    project: PathBuf,
+    /// Serve over stdio (the only transport in this milestone).
+    #[arg(long)]
+    stdio: bool,
+    /// Permit a dangerous tool, for example --allow upload. Repeatable.
+    #[arg(long = "allow")]
+    allow: Vec<String>,
+}
+
+#[derive(Debug, Args)]
+struct BuildArgs {
+    #[arg(long)]
+    project: PathBuf,
+    #[arg(long)]
+    fqbn: Option<String>,
+    #[arg(long)]
+    environment: Option<String>,
+    #[arg(long)]
+    port: Option<String>,
+    #[arg(long)]
+    upload: bool,
+    #[arg(long)]
+    verbose: bool,
+    #[arg(long)]
+    clean: bool,
+}
+
+fn main() -> Result<()> {
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
+        )
+        .with_writer(std::io::stderr)
+        .try_init();
+    let cli = Cli::parse();
+    if cli.command.is_none() {
+        // Copy the kit beside the window, so a first run shows progress instead
+        // of nothing at all.
+        kiln_core::starter::prepare();
+    } else if let Err(e) = kiln_core::starter::initialize() {
+        tracing::warn!("Starter kit unavailable: {e}");
+    }
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .context("create the async runtime")?;
+    match cli.command {
+        Some(Command::Mcp(arguments)) => runtime.block_on(run_mcp(arguments))?,
+        Some(Command::Build(arguments)) => runtime.block_on(run_build(arguments))?,
+        Some(Command::Boards(arguments)) => {
+            runtime.block_on(run_query(arguments, "list_boards"))?
+        }
+        Some(Command::Ports(arguments)) => runtime.block_on(run_query(arguments, "list_ports"))?,
+        Some(Command::Doctor(arguments)) => runtime.block_on(report::doctor(arguments))?,
+        Some(Command::Pins(arguments)) => report::pins(arguments)?,
+        Some(Command::Memory(arguments)) => report::memory(arguments)?,
+        Some(Command::Explain(arguments)) => report::explain(arguments)?,
+        Some(Command::Call(arguments)) => runtime.block_on(run_call(arguments))?,
+        None => {
+            let settings_store = SettingsStore::platform_default()?;
+            let (settings, warning) = load_settings(&settings_store);
+            let project = cli.project.map(Project::open).transpose()?;
+            release_console();
+            let size = settings.window_size.unwrap_or([1280.0, 800.0]);
+            let handle = runtime.handle().clone();
+            let options = eframe::NativeOptions {
+                viewport: egui::ViewportBuilder::default()
+                    .with_title(WINDOW_TITLE)
+                    .with_app_id("kiln")
+                    .with_inner_size([size[0].max(MIN_WINDOW[0]), size[1].max(MIN_WINDOW[1])])
+                    .with_min_inner_size(MIN_WINDOW)
+                    .with_maximized(settings.window_maximized)
+                    // The shell draws its own title bar and window buttons.
+                    .with_decorations(false)
+                    .with_icon(window_icon()),
+                centered: true,
+                ..Default::default()
+            };
+            let result = eframe::run_native(
+                WINDOW_TITLE,
+                options,
+                Box::new(move |creation| {
+                    let mut app = KilnApp::new(
+                        &creation.egui_ctx,
+                        handle,
+                        settings_store,
+                        settings,
+                        project,
+                    );
+                    app.error = app.error.or(warning);
+                    Ok(Box::new(app))
+                }),
+            );
+            drop(runtime);
+            result.map_err(|error| anyhow!(error.to_string()))?;
+        }
+    }
+    Ok(())
+}
+
+/// Read the preferences, or start with defaults when the file is damaged. The
+/// damaged file is copied aside because the app writes a new one.
+fn load_settings(store: &SettingsStore) -> (Settings, Option<String>) {
+    let error = match store.load() {
+        Ok(settings) => return (settings, None),
+        Err(error) => error,
+    };
+    let copy = store.path().with_file_name("settings.invalid.toml");
+    let kept = match std::fs::copy(store.path(), &copy) {
+        Ok(_) => format!("Your old file is kept as {}.", copy.display()),
+        Err(_) => "The old file could not be copied.".to_owned(),
+    };
+    let warning = format!("Preferences could not be read, so defaults are in use. {kept} {error}");
+    (Settings::default(), Some(warning))
+}
+
+/// Started from the desktop, Windows opens a console just for Kiln; close it.
+/// Started from a shell, the console is shared and stays.
+#[cfg(windows)]
+fn release_console() {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetConsoleProcessList(processes: *mut u32, count: u32) -> u32;
+        fn FreeConsole() -> i32;
+    }
+    let mut processes = [0u32; 2];
+    // SAFETY: the buffer outlives the call and its length is passed with it;
+    // both functions are safe to call with or without a console attached.
+    unsafe {
+        if GetConsoleProcessList(processes.as_mut_ptr(), processes.len() as u32) == 1 {
+            FreeConsole();
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn release_console() {}
+
+async fn run_mcp(arguments: McpArgs) -> Result<()> {
+    if !arguments.stdio {
+        return Err(anyhow!("kiln mcp currently requires --stdio"));
+    }
+    let registry = make_registry(&arguments.project, arguments.allow)?;
+    serve_stdio(registry).await?;
+    Ok(())
+}
+
+async fn run_build(arguments: BuildArgs) -> Result<()> {
+    let allow = if arguments.upload {
+        vec!["upload".to_string()]
+    } else {
+        Vec::new()
+    };
+    let registry = make_registry(&arguments.project, allow)?;
+    let mut compile_arguments = Map::new();
+    insert_option(&mut compile_arguments, "fqbn", arguments.fqbn.clone());
+    insert_option(
+        &mut compile_arguments,
+        "environment",
+        arguments.environment.clone(),
+    );
+    insert_option(&mut compile_arguments, "port", arguments.port.clone());
+    compile_arguments.insert("verbose".into(), json!(arguments.verbose));
+    compile_arguments.insert("clean".into(), json!(arguments.clean));
+    let compiled = registry
+        .call("compile", Value::Object(compile_arguments.clone()))
+        .await?;
+    println!("{}", serde_json::to_string_pretty(&compiled)?);
+    ensure_success(&compiled, "Compilation")?;
+    if !arguments.upload {
+        return Ok(());
+    }
+    let mut upload_arguments = Map::new();
+    insert_option(&mut upload_arguments, "fqbn", arguments.fqbn);
+    insert_option(&mut upload_arguments, "environment", arguments.environment);
+    insert_option(&mut upload_arguments, "port", arguments.port);
+    let uploaded = registry
+        .call("upload", Value::Object(upload_arguments))
+        .await?;
+    println!("{}", serde_json::to_string_pretty(&uploaded)?);
+    ensure_success(&uploaded, "Upload")
+}
+
+fn ensure_success(result: &Value, action: &str) -> Result<()> {
+    if result.get("success").and_then(Value::as_bool) != Some(true) {
+        return Err(anyhow!("{action} failed. Check the tool output above."));
+    }
+    Ok(())
+}
+
+async fn run_query(arguments: ProjectArgs, tool: &str) -> Result<()> {
+    let registry = make_registry(&arguments.project, Vec::new())?;
+    let result = registry.call(tool, json!({})).await?;
+    println!("{}", serde_json::to_string_pretty(&result)?);
+    Ok(())
+}
+
+async fn run_call(arguments: CallArgs) -> Result<()> {
+    let Some(tool) = arguments.tool else {
+        for tool in kiln_mcp::tool_definitions() {
+            println!("{:<16} {}", tool.name, tool.description);
+        }
+        return Ok(());
+    };
+    let values: Value = serde_json::from_str(&arguments.arguments)
+        .context("the arguments must be a JSON object, for example '{\"path\": \"Blink.ino\"}'")?;
+    let registry = make_registry(&arguments.project, arguments.allow)?;
+    let result = registry.call(&tool, values).await?;
+    println!("{}", serde_json::to_string_pretty(&result)?);
+    Ok(())
+}
+
+fn make_registry(project: &Path, allow: Vec<String>) -> Result<ToolRegistry> {
+    let settings_store = SettingsStore::platform_default()?;
+    let settings = settings_store.load()?;
+    let project = Project::open(project)?;
+    let events = EventBus::default();
+    let jobs = JobManager::new(events);
+    let arbiter = PortArbiter::new(SerialService::default());
+    Ok(ToolRegistry::new(
+        project,
+        &settings,
+        jobs,
+        arbiter,
+        ApprovalPolicy::with_allowed(allow),
+    ))
+}
+
+fn insert_option(arguments: &mut Map<String, Value>, key: &str, value: Option<String>) {
+    if let Some(value) = value {
+        arguments.insert(key.to_string(), json!(value));
+    }
+}
+
+#[test]
+fn damaged_preferences_are_kept_and_replaced_by_defaults() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = SettingsStore::new(directory.path().join("settings.toml"));
+    assert!(load_settings(&store).1.is_none());
+    std::fs::write(store.path(), "board = [").unwrap();
+    let (settings, warning) = load_settings(&store);
+    assert_eq!(settings.board, Settings::default().board);
+    assert!(warning.unwrap().contains("settings.invalid.toml"));
+    let kept = directory.path().join("settings.invalid.toml");
+    assert_eq!(std::fs::read_to_string(kept).unwrap(), "board = [");
+}
+
+#[test]
+fn failed_commands_propagate_to_exit_status() {
+    assert!(ensure_success(&json!({"success":false}), "Compilation").is_err());
+    assert!(ensure_success(&json!({}), "Upload").is_err());
+    assert!(ensure_success(&json!({"success":true}), "Compilation").is_ok());
+}

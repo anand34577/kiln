@@ -1,0 +1,81 @@
+name: Something is wrong
+description: A build, an upload, the window, or a sketch that misbehaves.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Before you write it up: **Check setup** (from the project menu, or
+        `kiln doctor` in a terminal) reports what is missing for a build. Its
+        output answers most build questions on its own.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The output of `kiln --version`, or what the About row says.
+      placeholder: kiln 0.3.0
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - Windows 10 or 11
+        - Linux
+        - macOS (Apple silicon)
+        - macOS (Intel)
+        - Something else
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where it happens
+      multiple: true
+      options:
+        - Building or verifying
+        - Uploading to a board
+        - The editor or the language server
+        - The serial monitor or the plotter
+        - Memory, pins or the disassembly
+        - Debugging
+        - The assistant or MCP tools
+        - Packages, libraries or examples
+        - The window itself
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: What you did
+      description: Steps someone else can follow, with the board and the core.
+      placeholder: |
+        1. Open the Blink example for a Uno
+        2. Press Verify
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected, and what happened instead
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Output
+      description: |
+        Copy the Output tab, or run `kiln doctor` and paste it. Remove API keys,
+        tokens and anything private before pasting.
+      render: text
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I removed keys, tokens and private paths from what I pasted.
+          required: true
+        - label: This is not a security problem (those go through private reporting).
+          required: true

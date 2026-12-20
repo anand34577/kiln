@@ -1,0 +1,55 @@
+[package]
+name = "kiln-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "kiln"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+egui.workspace = true
+egui_plot.workspace = true
+eframe.workspace = true
+directories.workspace = true
+kiln-agent = { path = "../kiln-agent" }
+kiln-build = { path = "../kiln-build" }
+kiln-core = { path = "../kiln-core" }
+kiln-debug = { path = "../kiln-debug" }
+kiln-insight = { path = "../kiln-insight" }
+kiln-git = { path = "../kiln-git" }
+kiln-lsp = { path = "../kiln-lsp" }
+kiln-mcp = { path = "../kiln-mcp" }
+kiln-plugin = { path = "../kiln-plugin" }
+kiln-project = { path = "../kiln-project" }
+kiln-serial = { path = "../kiln-serial" }
+kiln-sim = { path = "../kiln-sim" }
+kiln-terminal = { path = "../kiln-terminal" }
+regex.workspace = true
+reqwest.workspace = true
+rfd.workspace = true
+semver = { version = "1", features = ["serde"] }
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.11"
+tokio.workspace = true
+toml.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+tempfile = "3"
+keyring = "4.2"
+rumqttc = "0.25.1"
+chrono.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+egui_kittest = { version = "0.38.1", features = ["wgpu", "snapshot"] }
+
+
+[target.'cfg(windows)'.build-dependencies]
+embed-resource = "3.0"

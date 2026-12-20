@@ -1,0 +1,36 @@
+name: A change worth making
+description: Something Kiln should do, or should do better.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Kiln is a desktop workbench for Arduino and PlatformIO projects. A
+        suggestion that fits the tool it already is lands far more often than one
+        that turns it into something else.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do
+      description: Describe the job, not the button. What are you stuck on today?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What you have in mind
+      description: |
+        If it is a panel, a shortcut or a command, say how you would reach it and
+        what it would show. A rough sketch is welcome.
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What you do instead now
+      description: Another tool, a terminal command, or a manual step.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I looked at the roadmap in docs/roadmap.md and this is not already planned.
+          required: false

@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Kiln social preview</title>
+<style>
+  @font-face {
+    font-family: 'Inter';
+    src: url('../fonts/Inter-Variable.ttf') format('truetype-variations');
+    font-weight: 100 900;
+  }
+  @font-face {
+    font-family: 'JetBrains Mono';
+    src: url('../fonts/JetBrainsMono-Variable.ttf') format('truetype-variations');
+    font-weight: 100 800;
+  }
+  html, body { margin: 0; width: 1280px; height: 640px; overflow: hidden; }
+  body {
+    font-family: 'Inter', system-ui, sans-serif;
+    color: #e9ebf0;
+    position: relative;
+    background:
+      radial-gradient(760px 520px at 86% 8%, rgba(95, 224, 198, .18), transparent 62%),
+      radial-gradient(700px 460px at 2% 100%, rgba(180, 184, 255, .15), transparent 60%),
+      #0b0c10;
+  }
+  .grid {
+    position: absolute; inset: 0;
+    background-image:
+      linear-gradient(to right, rgba(255,255,255,.04) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(255,255,255,.04) 1px, transparent 1px);
+    background-size: 32px 32px;
+    background-position: -1px -1px;
+  }
+  .grid::after {
+    content: ''; position: absolute; inset: 0;
+    background: radial-gradient(115% 120% at 16% 44%, transparent 30%, rgba(11,12,16,.9) 84%);
+  }
+  .content { position: absolute; inset: 40px; display: flex; flex-direction: column; justify-content: space-between; }
+  .top { flex: none; }
+  .brand { display: flex; align-items: center; gap: 18px; }
+  .mark { width: 78px; height: 78px; filter: drop-shadow(0 10px 26px rgba(95,224,198,.18)); }
+  h1 { font-size: 62px; line-height: 1; margin: 0; font-weight: 800; letter-spacing: -.035em; }
+  .pitch {
+    margin: 26px 0 0; font-size: 29px; line-height: 1.36; color: #b7bdc9;
+    max-width: 600px; letter-spacing: -.012em;
+  }
+  .points { margin: 30px 0 0; display: grid; gap: 14px; }
+  .point { display: flex; align-items: baseline; gap: 12px; font-size: 19px; color: #d7dbe3; }
+  .point i {
+    width: 8px; height: 8px; border-radius: 3px; background: #e58f52; flex: none;
+    transform: translateY(-2px);
+  }
+  .point span { color: #9aa1ae; }
+  .shot {
+    position: absolute; right: -128px; bottom: -46px; width: 700px; height: 430px;
+    background-image: url('../screenshots/screenshot-memory.png');
+    background-size: 100%;
+    background-position: 0% 0%;
+    background-repeat: no-repeat;
+    border-radius: 14px; overflow: hidden;
+    border: 1px solid rgba(255,255,255,.12);
+    box-shadow: 0 50px 90px rgba(0,0,0,.66);
+    transform: perspective(1700px) rotateY(-5deg) rotateX(1.5deg);
+    transform-origin: left center;
+  }
+
+  .fade {
+    position: absolute; inset: 0; pointer-events: none;
+    background: linear-gradient(90deg, rgba(11,12,16,.9) 0%, rgba(11,12,16,.35) 26%, transparent 52%);
+  }
+  .tag {
+    font-family: 'JetBrains Mono', monospace; font-size: 15px; letter-spacing: .04em;
+    color: #8b93a1; margin-top: 26px;
+  }
+  .tag b { color: #5fe0c6; font-weight: 500; }
+</style>
+</head>
+<body>
+  <div class="grid"></div>
+  <div class="content">
+    <div class="top">
+    <div class="brand">
+      <svg class="mark" viewBox="0 0 1024 1024" aria-hidden="true">
+        <defs>
+          <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stop-color="#1e2133"/><stop offset="1" stop-color="#0c0d15"/>
+          </linearGradient>
+          <linearGradient id="ink" gradientUnits="userSpaceOnUse" x1="300" y1="240" x2="720" y2="780">
+            <stop offset="0" stop-color="#b4b8ff"/><stop offset="1" stop-color="#5fe0c6"/>
+          </linearGradient>
+        </defs>
+        <rect width="1024" height="1024" rx="232" fill="url(#tile)"/>
+        <rect x="5" y="5" width="1014" height="1014" rx="228" fill="none" stroke="#ffffff" stroke-opacity="0.09" stroke-width="4"/>
+        <g fill="none" stroke="url(#ink)" stroke-width="88" stroke-linecap="round">
+          <path d="M354 282 V742"/><path d="M462 425 L684 286"/><path d="M462 598 L684 738"/>
+        </g>
+      </svg>
+      <h1>Kiln</h1>
+    </div>
+    <p class="pitch">A desktop workbench for Arduino and PlatformIO projects.</p>
+    </div>
+    <div class="bottom">
+    <div class="points">
+      <div class="point"><i></i>Compiles offline with the bundled AVR toolchain</div>
+      <div class="point"><i></i>Shows what fills flash and RAM, symbol by symbol</div>
+      <div class="point"><i></i>Steps through a sketch on a simulated Uno<span>no probe needed</span></div>
+    </div>
+    <div class="tag"><b>v0.3.0</b> &nbsp;·&nbsp; Windows &nbsp;·&nbsp; Linux &nbsp;·&nbsp; macOS</div>
+    </div>
+  </div>
+  <div class="shot">
+    <div class="fade"></div>
+  </div>
+</body>
+</html>

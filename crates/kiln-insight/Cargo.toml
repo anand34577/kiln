@@ -1,0 +1,16 @@
+[package]
+name = "kiln-insight"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+addr2line = { version = "0.27", default-features = false, features = ["loader", "cpp_demangle", "rustc-demangle"] }
+cpp_demangle = "0.5"
+object = { version = "0.40", default-features = false, features = ["read_core", "elf", "std"] }
+regex.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+object = { version = "0.40", default-features = false, features = ["write_core", "elf", "std"] }

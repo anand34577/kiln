@@ -1,0 +1,17 @@
+/target
+**/*.rs.bk
+*.pdb
+*.log
+.DS_Store
+Thumbs.db
+.kiln/
+**/.kiln/
+compile_commands.json
+.pio/
+**/.pio/
+.env
+*.key
+*.pem
+
+# Local working notes about what is left to do, not part of the project.
+REMAINING.md

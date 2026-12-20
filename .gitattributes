@@ -1,0 +1,26 @@
+# Store text as LF in the repository and let the platform decide on checkout.
+* text=auto
+
+*.rs   text diff=rust
+*.toml text diff=toml
+*.md   text diff=markdown
+*.yml  text
+*.yaml text
+*.json text
+*.py   text
+*.ps1  text
+
+# What must never be converted or diffed as text.
+*.png  binary
+*.ico  binary
+*.jpg  binary
+*.webp binary
+*.ttf  binary
+*.otf  binary
+*.zip  binary
+*.exe  binary
+*.elf  binary
+*.hex  binary
+
+# Keep lockfiles out of the diff noise for reviewers who do not read them.
+Cargo.lock text merge=union

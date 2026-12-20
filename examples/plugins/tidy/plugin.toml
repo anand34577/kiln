@@ -1,0 +1,19 @@
+# What Kiln shows before you allow the plugin.
+id = "tidy"
+name = "Tidy"
+version = "1.0.0"
+description = "Removes spaces at the end of lines and counts lines."
+module = "plugin.wasm"
+
+# Every command is a function that the module exports under the same name.
+[[commands]]
+id = "trim"
+title = "Remove spaces at line ends"
+reads = "file"   # nothing, file, build_output or serial
+gives = "edit"   # text, or edit: a new version of the open file, which you review
+
+[[commands]]
+id = "lines"
+title = "Count the lines of the build output"
+reads = "build_output"
+gives = "text"

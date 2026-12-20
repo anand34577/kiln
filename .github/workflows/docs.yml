@@ -1,0 +1,88 @@
+name: Documentation
+on:
+  push:
+    branches: ['**']
+    paths: ['docs/**', 'README.md', 'tools/docs.py', 'tools/test_docs.py', '.github/workflows/docs.yml']
+  pull_request:
+    paths: ['docs/**', 'README.md', 'tools/docs.py', 'tools/test_docs.py', '.github/workflows/docs.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test the documentation generator
+        run: python3 -m unittest discover -s tools -p 'test_docs.py'
+      - name: Check every link, image and anchor
+        run: python3 tools/docs.py --check
+      - name: Build the site and the Wiki pages
+        run: python3 tools/docs.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: documentation
+          if-no-files-found: error
+          path: target/docs
+      # The Pages artifact is separate so the deploy job needs nothing but it.
+      - if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: target/docs/site
+
+  pages:
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
+
+  wiki:
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 tools/docs.py
+      # Only the generated pages are written. Pages the generator does not own,
+      # and any manual edits elsewhere in the Wiki, are left alone.
+      - name: Sync the generated pages into the Wiki
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          remote="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.wiki.git"
+          if ! git clone --depth 1 "$remote" wiki 2>/dev/null; then
+            echo "::notice::The Wiki is not initialised yet. Create one page in the web interface, then rerun this workflow."
+            exit 0
+          fi
+          cp target/docs/wiki/*.md wiki/
+          cd wiki
+          git config user.name 'github-actions[bot]'
+          git config user.email 'github-actions[bot]@users.noreply.github.com'
+          git add -A
+          if git diff --cached --quiet; then
+            echo "The Wiki is already up to date."
+            exit 0
+          fi
+          git commit -m "Sync documentation from ${GITHUB_SHA::7}"
+          git push

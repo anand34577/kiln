@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Kiln
+GenericName=Embedded development environment
+Comment=Write, build, upload and debug Arduino and PlatformIO projects
+Exec=kiln %f
+Icon=kiln
+Terminal=false
+Categories=Development;IDE;Electronics;
+Keywords=arduino;platformio;microcontroller;serial;

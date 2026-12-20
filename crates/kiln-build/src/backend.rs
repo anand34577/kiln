@@ -1,0 +1,119 @@
+use std::{path::Path, sync::Arc};
+
+use async_trait::async_trait;
+use kiln_core::{JobHandle, Settings};
+use kiln_project::{Project, ProjectKind};
+
+use crate::{
+    ArduinoBackend, BackendId, BuildError, BuildRequest, BuildResult, CompileDatabase,
+    PlatformIoBackend, Result, Target, UploadRequest,
+};
+
+#[async_trait]
+pub trait BuildBackend: Send + Sync {
+    fn id(&self) -> BackendId;
+
+    async fn detect(&self, root: &Path) -> Option<ProjectKind>;
+
+    /// The toolchain's own version line. An error means it cannot be started.
+    async fn version(&self) -> Result<String>;
+
+    /// Whether settings permit a build to start.
+    fn builds_allowed(&self) -> bool {
+        true
+    }
+
+    async fn targets(&self, root: &Path) -> Result<Vec<Target>>;
+
+    async fn build(&self, request: BuildRequest, job: JobHandle) -> Result<BuildResult>;
+
+    async fn upload(&self, request: UploadRequest, job: JobHandle) -> Result<BuildResult>;
+
+    async fn clean(&self, project: &Project, target: &Target) -> Result<()>;
+
+    /// How every source file of the project is compiled, for a language server.
+    async fn compile_db(&self, request: &BuildRequest) -> Result<CompileDatabase>;
+}
+
+/// Selects a backend from the project kind, keeping the UI backend-agnostic.
+#[derive(Clone)]
+pub struct BackendRegistry {
+    backends: Vec<Arc<dyn BuildBackend>>,
+}
+
+impl BackendRegistry {
+    pub fn new(settings: &Settings) -> Self {
+        Self {
+            backends: vec![
+                Arc::new(ArduinoBackend::new(
+                    settings.arduino_cli.clone(),
+                    settings.additional_board_urls.clone(),
+                )),
+                Arc::new(PlatformIoBackend::new(
+                    settings.platformio.clone(),
+                    settings.platformio_allow_package_installs,
+                )),
+            ],
+        }
+    }
+
+    pub fn with_backends(backends: Vec<Arc<dyn BuildBackend>>) -> Self {
+        Self { backends }
+    }
+
+    pub fn for_project(&self, project: &Project) -> Option<Arc<dyn BuildBackend>> {
+        let id = BackendId::for_project(project.kind());
+        self.backends
+            .iter()
+            .find(|backend| backend.id() == id)
+            .cloned()
+    }
+
+    pub fn get(&self, id: BackendId) -> Option<Arc<dyn BuildBackend>> {
+        self.backends
+            .iter()
+            .find(|backend| backend.id() == id)
+            .cloned()
+    }
+
+    pub fn all(&self) -> &[Arc<dyn BuildBackend>] {
+        &self.backends
+    }
+}
+
+pub fn validate_build_dir(request: &BuildRequest) -> Result<()> {
+    let root = dunce::canonicalize(&request.project_root)?;
+    let relative = request.build_dir.strip_prefix(&root).map_err(|_| {
+        BuildError::InvalidRequest("Build directory must be inside the project".into())
+    })?;
+    let mut path = root.clone();
+    for segment in relative.components() {
+        if !matches!(segment, std::path::Component::Normal(_)) {
+            return Err(BuildError::InvalidRequest("Invalid build directory".into()));
+        }
+        path.push(segment);
+        if path.is_symlink()
+            || (path.try_exists()? && !dunce::canonicalize(&path)?.starts_with(&root))
+        {
+            return Err(BuildError::InvalidRequest(
+                "Build path contains a link outside the workspace or a symlink".into(),
+            ));
+        }
+    }
+    if path == root {
+        return Err(BuildError::InvalidRequest(
+            "the build directory must be inside the project and not the project root".into(),
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+fn build_directories_stay_in_workspace() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    let mut request = BuildRequest::new(root.clone(), Target::arduino("uno", "arduino:avr:uno"));
+    assert!(validate_build_dir(&request).is_ok());
+    request.build_dir = root.join("../other");
+    assert!(validate_build_dir(&request).is_err());
+}
