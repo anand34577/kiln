@@ -20,7 +20,7 @@ mkdir -p "$stage"
 cp target/release/kiln README.md LICENSE assets/fonts/*-OFL.txt "$stage/"
 test -s target/starter/manifest.json || { echo "Run python3 tools/starter.py"; exit 1; }
 cp -R docs target/starter "$stage/"
-for file in examples/README.md examples/Blink/Blink.ino examples/PlatformIOBlink/platformio.ini examples/PlatformIOBlink/src/main.cpp examples/PlatformIOBlink/include/blink.h examples/PlatformIOBlink/test/test_blink/test_main.cpp examples/plugins/tidy/plugin.toml examples/plugins/tidy/plugin.wat examples/plugins/tidy/plugin.wasm; do
+for file in examples/README.md examples/Blink/Blink.ino examples/ESP32Info/ESP32Info.ino examples/PlatformIOBlink/platformio.ini examples/PlatformIOBlink/src/main.cpp examples/PlatformIOBlink/include/blink.h examples/PlatformIOBlink/test/test_blink/test_main.cpp examples/plugins/tidy/plugin.toml examples/plugins/tidy/plugin.wat examples/plugins/tidy/plugin.wasm; do
   mkdir -p "$stage/$(dirname "$file")"
   cp "$file" "$stage/$file"
 done

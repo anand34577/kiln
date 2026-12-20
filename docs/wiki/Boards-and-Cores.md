@@ -4,6 +4,8 @@ A *board* is the physical chip in front of you. A *core* is the software that kn
 compile for it. Kiln keeps the two separate, because most "it will not compile" problems are
 a board with no core installed behind it.
 
+For ESP32 projects, see [ESP32 setup and chip selection](ESP32).
+
 ## Choosing a board
 
 1. Open **Boards** in the left rail.

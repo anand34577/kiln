@@ -15,6 +15,7 @@ Start with an Arduino Uno sketch. You can run this first test offline without a 
 | Goal | Guide |
 | --- | --- |
 | Install Kiln and connect a real board | [Getting started](Getting-Started) |
+| Check an ESP32 board without external wiring | [ESP32 boards](ESP32) |
 | Choose a processor or pin a version | [Boards and cores](Boards-and-Cores) |
 | Try a sensor example without changing the original | [Libraries](Libraries) |
 | Send firmware to a device | [Building and uploading](Building-and-Uploading) |

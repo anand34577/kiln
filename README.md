@@ -111,6 +111,16 @@ with your installed libraries, and opening one creates your own copy.
 Bundled offline: Servo, Stepper, LiquidCrystal, SD, ArduinoJson, ArduinoMqttClient, plus the
 AVR core's own Wire, SPI, EEPROM, SoftwareSerial and HID.
 
+## ESP32
+
+Start with **ESP32Info** to read chip and memory details without wiring an LED.
+Choose **All ESP32** or a specific chip in **Boards**, then select the exact model.
+**Install support** downloads the Espressif tools once for the whole family.
+The built-in catalog covers all 423 selectable definitions in Arduino-ESP32 4.0.0.
+Use **Load board options** for flash, partitions, PSRAM and USB settings where available.
+
+[ESP32 walkthrough and compatibility](docs/wiki/ESP32.md)
+
 ## Memory, size and history
 
 ![Flash and RAM by symbol](assets/screenshots/screenshot-memory.png)

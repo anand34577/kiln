@@ -93,7 +93,7 @@ Arduino installation and the second can replace the firmware on a connected boar
 
 | Tool | Arguments | What it does |
 | --- | --- | --- |
-| `board_catalog` | `query` | Searches the 76 built-in board entries plus whatever the CLI reports. Each row carries `installed` and `core`; a missing toolchain comes back as a `warning`, never as a failure. |
+| `board_catalog` | `query`, `offset`, `limit` | Searches built-in and installed boards by name, FQBN or chip. Use `next_offset` until null. Pages contain up to 100 boards, with `installed`, `core` and ESP32 `chip` metadata where known. Check `warning` for discovery errors. |
 | `board_options` | `fqbn` | Runs `arduino-cli board details` and returns the configuration menus, so a Nano can be asked for its processor. Falls back on the selected board. |
 | `library_search` | `query` | Without a query, lists installed libraries. With one, searches the installed library index. |
 | `list_examples` | `query`, `example` | Finds installed library examples. Pass `example: Library/Name` to read that sketch. |

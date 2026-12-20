@@ -17,7 +17,7 @@ function Test-KilnPayload([string] $Directory) {
     if ((Get-FileHash -LiteralPath $program).Hash -ne $expected) { throw 'Executable mismatch' }
     $actual = & $program --version
     if ($LASTEXITCODE -ne 0 -or $actual -ne "kiln $version") { throw "Unexpected version $actual" }
-    foreach ($file in @('starter/arduino-cli.exe','starter/manifest.json','starter/user/libraries/Servo/library.properties','docs/quick-start.md','examples/Blink/Blink.ino','examples/PlatformIOBlink/test/test_blink/test_main.cpp')) {
+    foreach ($file in @('starter/arduino-cli.exe','starter/manifest.json','starter/user/libraries/Servo/library.properties','docs/quick-start.md','examples/Blink/Blink.ino','examples/ESP32Info/ESP32Info.ino','examples/PlatformIOBlink/test/test_blink/test_main.cpp')) {
         if (-not (Test-Path -LiteralPath (Join-Path $Directory $file))) { throw "Missing $file" }
     }
     if (Get-ChildItem -LiteralPath $Directory -Force -Recurse | Where-Object { $_.Name -in '.kiln','.pio','.git','.ferrite','kiln_secrets.h' }) { throw 'Unexpected local state in bundle' }

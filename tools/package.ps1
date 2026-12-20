@@ -32,7 +32,7 @@ Copy-Item (Join-Path $root 'assets\fonts\*-OFL.txt') $stage -Force
 Copy-Item (Join-Path $root 'docs') $stage -Recurse -Force
 # Only distribute example source. Local build trees may contain firmware or credentials.
 foreach ($relative in @(
-    'examples/README.md','examples/Blink/Blink.ino',
+    'examples/README.md','examples/Blink/Blink.ino','examples/ESP32Info/ESP32Info.ino',
     'examples/PlatformIOBlink/platformio.ini','examples/PlatformIOBlink/src/main.cpp',
     'examples/PlatformIOBlink/include/blink.h','examples/PlatformIOBlink/test/test_blink/test_main.cpp',
     'examples/plugins/tidy/plugin.toml','examples/plugins/tidy/plugin.wat','examples/plugins/tidy/plugin.wasm'

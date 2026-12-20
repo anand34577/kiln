@@ -1,0 +1,52 @@
+name: ESP32 compatibility
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'crates/kiln-build/src/esp32.tsv'
+      - 'tools/esp32.py'
+      - 'tools/check-esp32.py'
+      - 'examples/ESP32Info/**'
+      - '.github/workflows/esp32.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  boards:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      ARDUINO_BOARD_MANAGER_ADDITIONAL_URLS: https://espressif.github.io/arduino-esp32/package_esp32_index.json
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Check the pinned board definitions
+        run: python3 tools/esp32.py --check
+      - name: Install desktop build dependencies
+        run: sudo apt-get update && sudo apt-get install -y libudev-dev libwayland-dev libxkbcommon-dev libxcb1-dev libgtk-3-dev pkg-config
+      - name: Build Kiln
+        run: cargo +stable build --locked -p kiln-app
+      - name: Install the pinned Arduino CLI and ESP32 core
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          from tools.starter import PACKAGES, VERSION
+          import hashlib, subprocess
+          name, digest = PACKAGES["Linux", "x86_64"]
+          url = f"https://github.com/arduino/arduino-cli/releases/download/v{VERSION}/arduino-cli_{VERSION}_{name}"
+          path = Path("target/cli.tar.gz")
+          subprocess.run(["curl", "-fsSL", "--retry", "4", "-o", path, url], check=True)
+          if hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+              raise SystemExit("Unexpected Arduino CLI checksum")
+          subprocess.run(["tar", "-xzf", path, "-C", "target/debug", "arduino-cli"], check=True)
+          PY
+          export PATH="$PWD/target/debug:$PATH"
+          echo "$PWD/target/debug" >> "$GITHUB_PATH"
+          arduino-cli core update-index
+          version=$(python3 -c 'from tools.esp32 import VERSION; print(VERSION)')
+          arduino-cli core install "esp32:esp32@$version"
+      - name: Check every board ID and compile the ESP32Info sketch
+        run: python3 tools/check-esp32.py target/debug/kiln
