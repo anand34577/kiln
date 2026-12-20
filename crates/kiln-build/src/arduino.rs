@@ -50,6 +50,57 @@ pub fn locked_board(root: &Path) -> Option<String> {
     lines.find_map(|l| l.trim().strip_prefix("fqbn: ").map(str::to_owned))
 }
 
+/// The esp32 prelink hook, rewritten so it survives a path with a space.
+///
+/// The core names the script straight after `cmd /c`, and cmd ends the command
+/// at the first space, so `C:\Users\Ada Lovelace\...\configure_link_libs.cmd`
+/// runs as `C:\Users\Ada` and the build stops with "is not recognized". `call`
+/// makes cmd read the quoted path as one piece. The script takes the build path
+/// and the SDK path as arguments, which are already quoted in the recipe and
+/// stay so.
+pub const ESP32_LINK_LIBS: &str =
+    r#"cmd /d /c call "{runtime.platform.path}\tools\configure_link_libs.cmd""#;
+
+/// Whether this board is one of the esp32 cores that invoke the hook above.
+fn esp32_platform(fqbn: &str) -> bool {
+    let mut parts = fqbn.split(':');
+    let package = parts.next().unwrap_or_default();
+    let architecture = parts.next().unwrap_or_default();
+    // `esp32:esp32` is the Espressif core; `arduino:esp32` is the Arduino Nano
+    // ESP32, which shares the hook. Neither is read by any other platform.
+    architecture == "esp32" && matches!(package, "esp32" | "arduino")
+}
+
+/// The build properties a platform needs before it can compile on this host.
+///
+/// Only Windows needs the rewrite, and only the esp32 cores read it, so the
+/// AVR, mbed, Renesas and PlatformIO paths are untouched.
+pub fn platform_properties(fqbn: &str) -> &'static [(&'static str, &'static str)] {
+    const PROPERTIES: &[(&str, &str)] = &[
+        ("tools.configure_link_libs.cmd", ESP32_LINK_LIBS),
+        // The core also ships a Windows variant of the property, and which one
+        // wins depends on the CLI version, so both carry the same command.
+        ("tools.configure_link_libs.cmd.windows", ESP32_LINK_LIBS),
+    ];
+    if cfg!(windows) && esp32_platform(fqbn) {
+        PROPERTIES
+    } else {
+        &[]
+    }
+}
+
+/// Add the build properties this board needs, leaving the command as it was
+/// otherwise. Every compile goes through here so a pinned build, an agent call
+/// and the GUI build cannot disagree.
+pub fn with_platform_properties(mut command: CommandSpec, fqbn: &str) -> CommandSpec {
+    for (property, value) in platform_properties(fqbn) {
+        command = command
+            .arg("--build-property")
+            .arg(format!("{property}={value}"));
+    }
+    command
+}
+
 /// Arduino CLI adapter. The CLI owns cores, tools, preprocessing and uploaders.
 #[derive(Clone, Debug)]
 pub struct ArduinoBackend {
@@ -128,11 +179,12 @@ impl ArduinoBackend {
         let mut command = self
             .command("compile")
             .arg("--fqbn")
-            .arg(fqbn)
+            .arg(&fqbn)
             .arg("--build-path")
             .arg(path_arg(&request.build_dir))
             .arg("--warnings")
             .arg(&request.warnings);
+        command = with_platform_properties(command, &fqbn);
         command = command.secret_headers(request.secret_include.as_deref())?;
         if request.verbose {
             command = command.arg("--verbose");
@@ -230,13 +282,9 @@ impl BuildBackend for ArduinoBackend {
     }
 
     async fn targets(&self, _root: &Path) -> Result<Vec<Target>> {
-        let result = run_capture(&self.command("board").arg("listall").arg("--json")).await?;
-        if !result.success {
-            return Err(BuildError::Backend(result.output));
-        }
-        let value: Value = serde_json::from_str(&result.output)?;
-        let mut targets = Vec::new();
-        collect_targets(&value, &mut targets);
+        let json = crate::process::capture_json(&self.command("board").args(["listall", "--json"]))
+            .await?;
+        let mut targets = visible_targets(&json)?;
         targets.sort_by(|left, right| left.name.cmp(&right.name));
         targets.dedup_by(|left, right| left.id == right.id);
         Ok(targets)
@@ -331,28 +379,42 @@ fn result_from_process(process: ProcessResult, build_dir: PathBuf) -> BuildResul
     }
 }
 
-fn collect_targets(value: &Value, targets: &mut Vec<Target>) {
-    match value {
-        Value::Object(map) => {
-            if let Some(fqbn) = map.get("fqbn").and_then(Value::as_str) {
-                let name = map
-                    .get("name")
-                    .or_else(|| map.get("board"))
-                    .and_then(Value::as_str)
-                    .unwrap_or(fqbn);
-                targets.push(Target::arduino(fqbn, name));
-            }
-            for child in map.values() {
-                collect_targets(child, targets);
-            }
-        }
-        Value::Array(values) => {
-            for child in values {
-                collect_targets(child, targets);
-            }
-        }
-        _ => {}
+fn visible_targets(json: &[u8]) -> Result<Vec<Target>> {
+    // Nested platform.release.boards includes hidden entries and is repeated
+    // on every row. Deserialize only the CLI's top-level, selectable boards.
+    #[derive(serde::Deserialize)]
+    struct Listing {
+        #[serde(default)]
+        boards: Vec<Board>,
     }
+    #[derive(serde::Deserialize)]
+    struct Board {
+        fqbn: String,
+        #[serde(alias = "board")]
+        name: Option<String>,
+    }
+    let boards = if json.iter().find(|b| !b.is_ascii_whitespace()) == Some(&b'[') {
+        serde_json::from_slice::<Vec<Board>>(json)?
+    } else {
+        serde_json::from_slice::<Listing>(json)?.boards
+    };
+    Ok(boards
+        .into_iter()
+        .map(|b| {
+            let name = b.name.unwrap_or_else(|| b.fqbn.clone());
+            Target::arduino(b.fqbn, name)
+        })
+        .collect())
+}
+
+#[test]
+fn hidden_boards_in_release_metadata_are_not_selectable() {
+    let listing = br#"{"boards":[{"name":"C3","fqbn":"esp32:esp32:esp32c3",
+        "platform":{"release":{"boards":[{"fqbn":"esp32:esp32:esp32c2"}]}}}]}"#;
+    let visible = visible_targets(listing).unwrap();
+    assert_eq!(visible.len(), 1);
+    assert_eq!(visible[0].id, "esp32:esp32:esp32c3");
+    assert!(visible_targets(b"{}").unwrap().is_empty());
 }
 
 fn parse_ports(value: &Value) -> Vec<DiscoveredPort> {
@@ -399,6 +461,54 @@ mod tests {
             .map(|example| format!("{} {}", example.library, example.name))
             .collect();
         assert_eq!(names, ["Servo Knob", "Servo Sweep", "Wire scan"]);
+    }
+
+    #[test]
+    fn the_esp32_hook_is_rewritten_on_windows() {
+        let properties = platform_properties("esp32:esp32:esp32:UploadSpeed=115200");
+        if !cfg!(windows) {
+            assert!(properties.is_empty(), "{properties:?}");
+            return;
+        }
+        assert_eq!(
+            properties.to_vec(),
+            vec![
+                ("tools.configure_link_libs.cmd", ESP32_LINK_LIBS),
+                ("tools.configure_link_libs.cmd.windows", ESP32_LINK_LIBS),
+            ]
+        );
+        // The Nano ESP32 is a different package with the same hook.
+        assert!(!platform_properties("arduino:esp32:nano_nora").is_empty());
+    }
+
+    #[test]
+    fn other_platforms_keep_their_command() {
+        for fqbn in [
+            "arduino:avr:uno",
+            "arduino:mbed_nano:nanorp2040connect",
+            "arduino:renesas_uno:unor4wifi",
+        ] {
+            let command = with_platform_properties(CommandSpec::new("arduino-cli"), fqbn);
+            assert!(command.args.is_empty(), "{fqbn} gained {:?}", command.args);
+        }
+    }
+
+    #[test]
+    fn the_esp32_property_keeps_its_quotes_and_placeholder() {
+        if !cfg!(windows) {
+            return;
+        }
+        let command =
+            with_platform_properties(CommandSpec::new("arduino-cli"), "esp32:esp32:esp32cam");
+        assert_eq!(
+            command.args,
+            [
+                "--build-property",
+                r#"tools.configure_link_libs.cmd=cmd /d /c call "{runtime.platform.path}\tools\configure_link_libs.cmd""#,
+                "--build-property",
+                r#"tools.configure_link_libs.cmd.windows=cmd /d /c call "{runtime.platform.path}\tools\configure_link_libs.cmd""#,
+            ]
+        );
     }
 
     #[tokio::test]

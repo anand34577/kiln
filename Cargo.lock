@@ -2642,7 +2642,7 @@ dependencies = [
 name = "kiln-debug"
 version = "0.4.0"
 dependencies = [
- "directories",
+ "kiln-core",
  "object",
  "thiserror 2.0.21",
  "tracing",

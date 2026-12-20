@@ -106,13 +106,7 @@ pub(crate) async fn tool_version(spec: CommandSpec) -> Result<String> {
     Ok(line.unwrap_or("Found").trim().to_owned())
 }
 
-/// Run a program without a shell and stream both output pipes until EOF.
-pub async fn run_streaming(
-    spec: &CommandSpec,
-    job: Option<JobHandle>,
-    cancellation: CancellationToken,
-) -> Result<ProcessResult> {
-    let started = std::time::Instant::now();
+fn prepare(spec: &CommandSpec) -> Command {
     let mut command = Command::new(&spec.program);
     #[cfg(windows)]
     command.creation_flags(0x08000000); // CREATE_NO_WINDOW
@@ -126,6 +120,40 @@ pub async fn run_streaming(
     if let Some(cwd) = &spec.cwd {
         command.current_dir(cwd);
     }
+    command
+}
+
+/// Board discovery can return tens of MB of metadata. Keep diagnostics off
+/// the JSON stream and avoid allocating a String for every line.
+pub(crate) async fn capture_json(spec: &CommandSpec) -> Result<Vec<u8>> {
+    let result = prepare(spec)
+        .output()
+        .await
+        .map_err(|error| BuildError::Process {
+            program: spec.program.display().to_string(),
+            message: error.to_string(),
+        })?;
+    if !result.status.success() {
+        let message = if result.stderr.is_empty() {
+            result.stdout
+        } else {
+            result.stderr
+        };
+        return Err(BuildError::Backend(
+            String::from_utf8_lossy(&message).into_owned(),
+        ));
+    }
+    Ok(result.stdout)
+}
+
+/// Run a program without a shell and stream both output pipes until EOF.
+pub async fn run_streaming(
+    spec: &CommandSpec,
+    job: Option<JobHandle>,
+    cancellation: CancellationToken,
+) -> Result<ProcessResult> {
+    let started = std::time::Instant::now();
+    let mut command = prepare(spec);
     let mut child = command.spawn().map_err(|error| BuildError::Process {
         program: spec.program.display().to_string(),
         message: error.to_string(),

@@ -14,9 +14,6 @@ use std::{
 /// folders that do not exist on this computer.
 fn roots() -> Vec<PathBuf> {
     let mut places = Vec::new();
-    if let Some((_, data)) = crate::starter::active() {
-        places.push(data.clone());
-    }
     if let Some(home) = directories::BaseDirs::new() {
         let home = home.home_dir();
         let platformio = env::var_os("PLATFORMIO_CORE_DIR")
@@ -31,6 +28,16 @@ fn roots() -> Vec<PathBuf> {
         ] {
             places.push(arduino);
         }
+    }
+    // bins() is searched in reverse order. Prefer the active private kit.
+    if let Some(data) = env::var_os("ARDUINO_DIRECTORIES_DATA")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+    {
+        places.push(data);
+    }
+    if let Some((_, root)) = crate::starter::active() {
+        places.push(root.join("data"));
     }
     places
 }

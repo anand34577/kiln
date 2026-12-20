@@ -48,19 +48,6 @@ arduino:mbed_nano:nanorp2040connect	Nano RP2040 Connect
 arduino:mbed_giga:giga	GIGA R1 WiFi
 arduino:mbed_portenta:envie_m7	Portenta H7 M7
 arduino:mbed_rp2040:pico	Raspberry Pi Pico (Mbed)
-esp32:esp32:esp32	ESP32 Dev Module
-esp32:esp32:esp32s2	ESP32-S2 Dev Module
-esp32:esp32:esp32s3	ESP32-S3 Dev Module
-esp32:esp32:esp32c3	ESP32-C3 Dev Module
-esp32:esp32:esp32c6	ESP32-C6 Dev Module
-esp32:esp32:esp32h2	ESP32-H2 Dev Module
-esp32:esp32:esp32cam	AI Thinker ESP32-CAM
-esp32:esp32:esp32doit-devkit-v1	DOIT ESP32 DEVKIT V1
-esp32:esp32:esp32wrover	ESP32 Wrover Module
-esp32:esp32:lolin32	WEMOS LOLIN32
-esp32:esp32:featheresp32	Adafruit ESP32 Feather
-esp32:esp32:XIAO_ESP32C3	Seeed XIAO ESP32C3
-esp32:esp32:XIAO_ESP32S3	Seeed XIAO ESP32S3
 esp8266:esp8266:generic	Generic ESP8266
 esp8266:esp8266:nodemcuv2	NodeMCU 1.0 (ESP-12E)
 esp8266:esp8266:nodemcu	NodeMCU 0.9
