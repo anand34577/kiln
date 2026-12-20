@@ -69,22 +69,28 @@ git push origin v0.3.0
 Versions with a suffix like `v0.3.0-rc.1` publish as prereleases without replacing the latest
 stable download. Keep published tags immutable: for a fix, raise the version and tag again.
 
+The packages go onto a draft release rather than into the workflow's artifact storage. Release
+assets are not artifact storage, so a bundle carrying the toolchain, near 300 MB per platform,
+cannot use up the account's Actions storage and stop a release from being made. The draft is
+invisible until the last job publishes it, so a run that fails half way leaves nothing for
+anyone to download.
+
 ### The rehearsal
 
-`release.yml` also runs on `workflow_dispatch`. A manual run does the same validate, package
-and verify jobs on Windows, Linux and macOS, and stops before `publish`, which only runs for a
-tag. `tools/release.py` then uses the workspace version instead of a tag, so the rehearsal
-checks checksums, the update feed and the artifact contents without publishing anything. Run it
-before tagging.
+`release.yml` also runs on `workflow_dispatch`. A manual run builds, tests and packages on
+Windows, Linux and macOS, and checks the exact archive each host produced, then stops before
+`verify` and `publish`, which only run for a tag. It opens no release and stores no artifacts,
+so a rehearsal costs no storage. `tools/release.py` uses the workspace version instead of a tag
+when it is asked, so the checks work without a tag to publish. Run it before tagging.
 
 Jobs and permissions:
 
 | Job | Runs on | Writes? |
 | --- | --- | --- |
-| `validate` | Ubuntu | No. Checks the tag against `Cargo.toml` and runs the release-script tests |
-| `package` | Windows, Ubuntu, macOS | No. Builds, tests, prepares the kit, packages, and checks the exact archive it just made |
-| `verify` | Ubuntu | No. Re-hashes every file and assembles `latest.json` and `SHA256SUMS` |
-| `publish` | Ubuntu, tags only | `contents: write`. Downloads the verified bundle and creates the release |
+| `validate` | Ubuntu | Checks the tag against `Cargo.toml`, runs the release-script tests and, for a tag, opens the draft release (`contents: write`) |
+| `package` | Windows, Ubuntu, macOS | Builds, tests, prepares the kit, packages and checks the exact archive it just made. For a tag it adds its packages to the draft (`contents: write`) |
+| `verify` | Ubuntu, tags only | Downloads the packages from the draft, re-hashes every file, assembles `latest.json` and `SHA256SUMS`, and puts the feed back (`contents: write`) |
+| `publish` | Ubuntu, tags only | `contents: write`. Writes the notes and flips the draft to published |
 
 Each platform job extracts its own archive into a folder named for the version and runs
 `check-starter.py` against that exact path, so an older extraction cannot be picked up. The
