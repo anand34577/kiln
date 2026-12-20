@@ -14,6 +14,7 @@ machine=$(uname -m)
 name="kiln-$version-$system-$machine"
 mkdir -p target/dist
 work=$(mktemp -d target/dist/stage.XXXXXXXX)
+trap 'rm -rf "$work"' EXIT INT TERM
 stage="$work/$name"
 mkdir -p "$stage"
 cp target/release/kiln README.md LICENSE assets/fonts/*-OFL.txt "$stage/"
