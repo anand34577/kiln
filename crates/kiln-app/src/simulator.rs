@@ -451,6 +451,8 @@ fn drive(
     stops: &[u32],
     expect: &[u8],
 ) -> String {
+    // Each Continue gets a fresh budget, including after a breakpoint.
+    let mut remaining = budget;
     loop {
         if pause.load(Ordering::Relaxed) {
             return "Paused".into();
@@ -463,7 +465,7 @@ fn drive(
         };
         let start = state.machine.cycles;
         let mut said = None;
-        while state.machine.cycles - start < CHUNK {
+        while state.machine.cycles - start < CHUNK.min(remaining) {
             if let Err(fault) = state.machine.step() {
                 said = Some(format!("Fault: {fault:?}"));
                 break;
@@ -475,7 +477,7 @@ fn drive(
         }
         let printed = state.take_serial(expect);
         state.sample();
-        let finished = state.machine.cycles >= budget;
+        remaining = remaining.saturating_sub(state.machine.cycles - start);
         drop(slot);
         if let Some(said) = said {
             return said;
@@ -483,7 +485,7 @@ fn drive(
         if printed {
             return "Expected text".into();
         }
-        if finished {
+        if remaining == 0 {
             return format!("Ran {budget} cycles");
         }
     }
@@ -513,7 +515,8 @@ impl KilnApp {
             .map(|pin| pin.0)
             .collect();
         self.sim.close();
-        self.sim.budget = self.sim.budget.max(2_000_000);
+        // Two simulated seconds at 16 MHz leave room for delayed loop bodies.
+        self.sim.budget = self.sim.budget.max(32_000_000);
         self.sim.load(elf, pins)?;
         self.sim.set_analog(0, self.sim.analog0);
         self.show_activity(Activity::Debug);
@@ -786,6 +789,17 @@ mod tests {
             }
         }
         panic!("the run did not finish");
+    }
+
+    #[test]
+    fn continuing_uses_a_fresh_cycle_budget() {
+        let mut sim = Sim::default();
+        sim.load(&firmware(), Vec::new()).unwrap();
+        sim.budget = 20_000;
+        launched(&mut sim);
+        let first = sim.view().unwrap().cycles;
+        launched(&mut sim);
+        assert!(sim.view().unwrap().cycles >= first + sim.budget);
     }
 
     #[test]
