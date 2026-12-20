@@ -130,7 +130,16 @@ impl Repository {
         run(folder, &["init"], None)?;
         let ignore = folder.join(".gitignore");
         if !ignore.exists() {
-            std::fs::write(ignore, ".kiln/\n.pio/\nbuild/\n").map_err(GitError::Io)?;
+            std::fs::write(
+                ignore,
+                concat!(
+                    ".kiln/\n.pio/\nbuild/\n",
+                    "\n# Local credentials and device recordings\n",
+                    ".env\n.env.*\n!.env.example\narduino_secrets.h\nkiln_secrets.h\n",
+                    "*.key\n*.pem\n*.p12\n*.krec\n*.log\n",
+                ),
+            )
+            .map_err(GitError::Io)?;
         }
         Ok(Self {
             root: folder.to_path_buf(),
@@ -403,6 +412,28 @@ mod tests {
             .iter()
             .find(|entry| entry.path == path)
             .unwrap()
+    }
+
+    #[test]
+    fn new_projects_hide_local_device_data_but_keep_templates() {
+        let (folder, repo) = repository();
+        for file in [
+            ".env.local",
+            ".env.example",
+            "arduino_secrets.h",
+            "kiln_secrets.h",
+            "device.key",
+            "board.krec",
+            "serial.log",
+            "Blink.ino",
+        ] {
+            std::fs::write(folder.path().join(file), "").unwrap();
+        }
+        let status = repo.status().unwrap();
+        assert_eq!(status.entries.len(), 3, "{status:?}");
+        for name in [".gitignore", ".env.example", "Blink.ino"] {
+            assert_eq!(entry(&status, name).unstaged, Some(Change::Untracked));
+        }
     }
 
     #[test]
