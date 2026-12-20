@@ -21,6 +21,40 @@ LIBS = ["Servo@1.2.2", "Stepper@1.1.3", "LiquidCrystal@1.0.7", "SD@1.3.0", "Ardu
 CORE = "arduino:avr@1.8.8"
 
 
+def notices(kit):
+    """Keep only public registry metadata and upstream licence text in packages."""
+    libraries = kit / "user" / "libraries"
+    lgpl = libraries / "Servo" / "LICENSE.txt"
+    for folder in [libraries / "Stepper", libraries / "LiquidCrystal",
+                   kit / "data/packages/arduino/hardware/avr" / CORE.split("@")[1]]:
+        if not (folder / "LICENSE.txt").exists():
+            shutil.copyfile(lgpl, folder / "LICENSE.txt")
+    host = next(line.split()[1] for line in subprocess.check_output(
+        ["rustc", "-vV"], text=True).splitlines() if line.startswith("host:"))
+    metadata = json.loads(subprocess.check_output(
+        ["cargo", "metadata", "--locked", "--format-version", "1", "--filter-platform", host],
+        cwd=ROOT))
+    output = ["Rust packages resolved for " + host + " (includes build and test dependencies)"]
+    texts = {}
+    for package in sorted(metadata["packages"], key=lambda p: (p["name"], p["version"])):
+        if not (package["source"] or "").startswith("registry+"):
+            continue
+        name, version = package["name"], package["version"]
+        output.append(f"{name} {version}   {package['license'] or 'see upstream'}   "
+                      f"https://crates.io/crates/{name}/{version}")
+        folder = Path(package["manifest_path"]).parent
+        for file in sorted(folder.iterdir()):
+            if file.is_symlink() or not file.is_file() or file.stat().st_size > 256000:
+                continue
+            if file.name.upper().startswith(("LICENSE", "LICENCE", "COPYING", "NOTICE")):
+                text = file.read_text(encoding="utf8", errors="replace").strip()
+                if text and "\x00" not in text:
+                    texts.setdefault(text, []).append(f"{name} {version} / {file.name}")
+    for text, packages in texts.items():
+        output.extend(["", "-" * 72, *packages, "", text])
+    (kit / "RUST-NOTICES.txt").write_text("\n".join(output) + "\n", encoding="utf8")
+
+
 def build(tmp):
     suffix, expected = PACKAGES[platform.system(), platform.machine().lower()]
     archive = tmp / f"arduino-cli_{VERSION}_{suffix}"
@@ -60,6 +94,7 @@ def build(tmp):
                for lib in catalog["libraries"] if lib["name"] + "@" + lib["version"] in LIBS]
     (kit / "manifest.json").write_text(json.dumps({"cli": url, "sha256": expected, "core": CORE,
         "libraries": sources}, indent=2),encoding="utf8")
+    notices(kit)
     kit.rename(KIT)
 
 

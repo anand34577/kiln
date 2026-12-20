@@ -9,6 +9,9 @@ import tempfile
 program = Path(sys.argv[1]).resolve()
 kit = program.parent / "starter"
 assert (kit / "manifest.json").is_file(), "Missing starter kit"
+assert (kit / "RUST-NOTICES.txt").stat().st_size > 0
+for library in ["Stepper", "LiquidCrystal"]:
+    assert (kit / "user/libraries" / library / "LICENSE.txt").is_file()
 with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp)
     env = dict(os.environ, KILN_STARTER_HOME=str(root / "home"))
