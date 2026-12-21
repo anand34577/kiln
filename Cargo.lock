@@ -2538,7 +2538,7 @@ checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 
 [[package]]
 name = "kiln-agent"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "async-trait",
  "directories",
@@ -2560,7 +2560,7 @@ dependencies = [
 
 [[package]]
 name = "kiln-app"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -2603,7 +2603,7 @@ dependencies = [
 
 [[package]]
 name = "kiln-build"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "async-trait",
  "dunce",
@@ -2622,7 +2622,7 @@ dependencies = [
 
 [[package]]
 name = "kiln-core"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "chrono",
  "directories",
@@ -2640,7 +2640,7 @@ dependencies = [
 
 [[package]]
 name = "kiln-debug"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "kiln-core",
  "object",
@@ -2650,7 +2650,7 @@ dependencies = [
 
 [[package]]
 name = "kiln-git"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "tempfile",
  "thiserror 2.0.21",
@@ -2658,7 +2658,7 @@ dependencies = [
 
 [[package]]
 name = "kiln-insight"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "addr2line",
  "cpp_demangle",
@@ -2669,7 +2669,7 @@ dependencies = [
 
 [[package]]
 name = "kiln-lsp"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "serde_json",
  "tempfile",
@@ -2680,7 +2680,7 @@ dependencies = [
 
 [[package]]
 name = "kiln-mcp"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "async-trait",
  "kiln-build",
@@ -2700,7 +2700,7 @@ dependencies = [
 
 [[package]]
 name = "kiln-plugin"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "serde",
  "sha2",
@@ -2713,7 +2713,7 @@ dependencies = [
 
 [[package]]
 name = "kiln-project"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "dunce",
  "kiln-core",
@@ -2729,7 +2729,7 @@ dependencies = [
 
 [[package]]
 name = "kiln-serial"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "kiln-core",
  "serde",
@@ -2743,7 +2743,7 @@ dependencies = [
 
 [[package]]
 name = "kiln-sim"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "kiln-debug",
  "object",
@@ -2753,7 +2753,7 @@ dependencies = [
 
 [[package]]
 name = "kiln-terminal"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "parking_lot",
  "portable-pty",

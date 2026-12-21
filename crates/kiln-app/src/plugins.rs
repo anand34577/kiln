@@ -8,9 +8,10 @@ use kiln_project::diff::{counts, hunks, Hunk};
 
 use crate::{
     app::{AppMessage, KilnApp},
-    components::{app_palette, inset, text_button, ButtonKind},
+    components::{app_palette, field, inset, segmented, text_button, ButtonKind},
     dialogs::dialog,
     panels::hint,
+    plugin_catalog::{self, Listing},
     theme::{semibold, SPACE_SM, TEXT_BODY, TEXT_SMALL},
 };
 
@@ -35,6 +36,17 @@ pub(crate) struct Plugins {
     running: bool,
     error: Option<String>,
     shown: Option<Shown>,
+    discover: bool,
+    catalog: Vec<Listing>,
+    catalog_url: String,
+    filter: String,
+    fetching: bool,
+    catalog_notice: String,
+}
+
+pub(crate) enum CatalogEvent {
+    Fetched(String, Result<Vec<Listing>, String>),
+    Installed(Result<String, String>),
 }
 
 impl Plugins {
@@ -62,7 +74,80 @@ impl KilnApp {
     pub(crate) fn open_plugins(&mut self) {
         self.refresh_plugins();
         self.plugins.error = None;
+        if self.plugins.catalog.is_empty() {
+            self.plugins.catalog = plugin_catalog::starter_catalog();
+            self.plugins
+                .catalog_url
+                .clone_from(&self.settings.plugin_catalog_url);
+        }
+        self.plugins.discover = self.plugins.found.is_empty();
         self.plugins.open = true;
+    }
+
+    fn fetch_plugin_catalog(&mut self, ctx: egui::Context) {
+        let url = self.plugins.catalog_url.trim().to_owned();
+        self.plugins.fetching = true;
+        self.plugins.error = None;
+        let sender = self.message_tx.clone();
+        self.handle.spawn(async move {
+            let result = plugin_catalog::fetch(&url).await;
+            let _ = sender.send(AppMessage::PluginCatalog(CatalogEvent::Fetched(
+                url, result,
+            )));
+            ctx.request_repaint();
+        });
+    }
+
+    fn install_plugin_listing(&mut self, plugin: Listing, ctx: egui::Context) {
+        self.plugins.fetching = true;
+        self.plugins.error = None;
+        let folder = self.plugin_folder();
+        let sender = self.message_tx.clone();
+        self.handle.spawn(async move {
+            let result = async {
+                let plugin = plugin.download().await?;
+                tokio::task::spawn_blocking(move || {
+                    plugin.install_new(&folder).map_err(|error| match error {
+                        kiln_plugin::PluginError::Io(io)
+                            if io.kind() == std::io::ErrorKind::AlreadyExists =>
+                        {
+                            "A plugin with this ID is already installed.".into()
+                        }
+                        error => error.to_string(),
+                    })?;
+                    Ok::<_, String>(plugin.manifest.id)
+                })
+                .await
+                .map_err(|error| error.to_string())?
+            }
+            .await;
+            let _ = sender.send(AppMessage::PluginCatalog(CatalogEvent::Installed(result)));
+            ctx.request_repaint();
+        });
+    }
+
+    pub(crate) fn plugin_catalog_event(&mut self, event: CatalogEvent) {
+        self.plugins.fetching = false;
+        self.plugins.error = None;
+        match event {
+            CatalogEvent::Fetched(url, Ok(catalog)) => {
+                self.plugins.catalog_notice = format!("{} plugins in this catalog", catalog.len());
+                self.plugins.catalog = catalog;
+                self.settings.plugin_catalog_url = url;
+                self.persist_preferences();
+            }
+            CatalogEvent::Installed(Ok(id)) => {
+                self.settings.allowed_plugins.remove(&id);
+                self.persist_preferences();
+                self.refresh_plugins();
+                self.plugins.discover = false;
+                self.plugins.catalog_notice =
+                    "Installed. Review its commands and choose Allow to enable it.".into();
+            }
+            CatalogEvent::Fetched(_, Err(error)) | CatalogEvent::Installed(Err(error)) => {
+                self.plugins.error = Some(error);
+            }
+        }
     }
 
     /// Permission is for exactly this version of a plugin.
@@ -235,50 +320,63 @@ impl KilnApp {
             ui,
             "plugins-dialog",
             "Plugins",
-            520.0,
+            640.0,
             self,
             |ui, app| {
                 let colors = app_palette(ui);
-                hint(
+                segmented(
                     ui,
-                    "Plugins run in a sandbox without access to files, the network, programs or boards. They get the text listed below, and you see what they return.",
+                    &[(false, "Installed"), (true, "Discover")],
+                    &mut app.plugins.discover,
                 );
                 ui.add_space(SPACE_SM);
-                ScrollArea::vertical()
-                    .max_height(height)
-                    .auto_shrink([false, true])
-                    .show(ui, |ui| {
-                        if app.plugins.found.is_empty() {
-                            hint(
-                                ui,
-                                "None added yet. A plugin is a folder with a plugin.toml.",
-                            );
-                        }
-                        for (index, found) in app.plugins.found.iter().enumerate() {
-                            ui.push_id(index, |ui| {
-                                inset(ui, |ui| match found {
-                                    Ok(plugin) => {
-                                        let allowed = app.allowed(plugin);
-                                        plugin_row(ui, plugin, allowed, &mut act);
-                                    }
-                                    Err((path, error)) => {
-                                        let name = path.file_name().unwrap_or_default();
-                                        ui.label(
-                                            RichText::new(name.to_string_lossy())
-                                                .font(semibold(TEXT_BODY))
-                                                .color(colors.text),
-                                        );
-                                        ui.label(
-                                            RichText::new(error)
-                                                .size(TEXT_SMALL)
-                                                .color(colors.error),
-                                        );
-                                    }
+                if app.plugins.discover {
+                    app.show_plugin_catalog(ui, height);
+                } else {
+                    hint(
+                        ui,
+                        "Review what each plugin reads before allowing it to run.",
+                    );
+                    ui.add_space(SPACE_SM);
+                    ScrollArea::vertical()
+                        .max_height(height)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            if app.plugins.found.is_empty() {
+                                hint(
+                                    ui,
+                                    "None added yet. A plugin is a folder with a plugin.toml.",
+                                );
+                            }
+                            for (index, found) in app.plugins.found.iter().enumerate() {
+                                ui.push_id(index, |ui| {
+                                    inset(ui, |ui| match found {
+                                        Ok(plugin) => {
+                                            let allowed = app.allowed(plugin);
+                                            plugin_row(ui, plugin, allowed, &mut act);
+                                        }
+                                        Err((path, error)) => {
+                                            let name = path.file_name().unwrap_or_default();
+                                            ui.label(
+                                                RichText::new(name.to_string_lossy())
+                                                    .font(semibold(TEXT_BODY))
+                                                    .color(colors.text),
+                                            );
+                                            ui.label(
+                                                RichText::new(error)
+                                                    .size(TEXT_SMALL)
+                                                    .color(colors.error),
+                                            );
+                                        }
+                                    });
                                 });
-                            });
-                            ui.add_space(SPACE_SM);
-                        }
-                    });
+                                ui.add_space(SPACE_SM);
+                            }
+                        });
+                }
+                if !app.plugins.catalog_notice.is_empty() {
+                    hint(ui, &app.plugins.catalog_notice);
+                }
                 if let Some(error) = &app.plugins.error {
                     ui.label(RichText::new(error).size(TEXT_SMALL).color(colors.error));
                 }
@@ -300,6 +398,103 @@ impl KilnApp {
         }
     }
 
+    fn show_plugin_catalog(&mut self, ui: &mut Ui, height: f32) {
+        let mut fetch = false;
+        let mut install = None;
+        let colors = app_palette(ui);
+        let idle = !self.plugins.fetching;
+        ui.horizontal(|ui| {
+            field(
+                ui,
+                &mut self.plugins.catalog_url,
+                "Community catalog HTTPS URL",
+                (ui.available_width() - 150.0).max(120.0),
+            );
+            fetch = text_button(
+                ui,
+                "Load catalog",
+                ButtonKind::Secondary,
+                idle && !self.plugins.catalog_url.trim().is_empty(),
+            )
+            .clicked();
+        });
+        ui.add_space(SPACE_SM);
+        field(
+            ui,
+            &mut self.plugins.filter,
+            "Filter by name or publisher",
+            f32::INFINITY,
+        );
+        if self.plugins.fetching {
+            ui.add_space(SPACE_SM);
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label("Downloading…");
+            });
+        }
+        ui.add_space(SPACE_SM);
+        let query = self.plugins.filter.trim().to_lowercase();
+        ScrollArea::vertical()
+            .id_salt("community-plugins")
+            .max_height(height - 72.0)
+            .show(ui, |ui| {
+                let mut shown = false;
+                for entry in &self.plugins.catalog {
+                    if !format!("{} {} {}", entry.name, entry.publisher, entry.summary)
+                        .to_lowercase()
+                        .contains(&query)
+                    {
+                        continue;
+                    }
+                    shown = true;
+                    ui.push_id(&entry.id, |ui| {
+                        inset(ui, |ui| {
+                            ui.label(
+                                RichText::new(&entry.name)
+                                    .font(semibold(TEXT_BODY))
+                                    .color(colors.text),
+                            );
+                            hint(
+                                ui,
+                                &format!(
+                                    "{} · {} · {}",
+                                    entry.publisher,
+                                    entry.version,
+                                    entry.host()
+                                ),
+                            );
+                            hint(ui, &entry.summary);
+                            ui.add_space(SPACE_SM);
+                            ui.horizontal(|ui| {
+                                let installed = self
+                                    .plugins
+                                    .found
+                                    .iter()
+                                    .flatten()
+                                    .any(|plugin| plugin.manifest.id == entry.id);
+                                let label = if installed { "Installed" } else { "Install" };
+                                if text_button(ui, label, ButtonKind::Primary, idle && !installed)
+                                    .clicked()
+                                {
+                                    install = Some(entry.clone());
+                                }
+                                ui.hyperlink_to("Source", &entry.source);
+                            });
+                        });
+                    });
+                    ui.add_space(SPACE_SM);
+                }
+                if !shown {
+                    hint(ui, "No plugins match the filter.");
+                }
+            });
+        if fetch {
+            self.fetch_plugin_catalog(ui.ctx().clone());
+        } else if let Some(plugin) = install {
+            self.install_plugin_listing(plugin, ui.ctx().clone());
+        }
+    }
+
     fn change_plugins(&mut self, act: Act) {
         self.plugins.error = None;
         let folder = self.plugin_folder();
@@ -313,10 +508,9 @@ impl KilnApp {
                 allowed.remove(&id);
                 Ok(())
             }
-            Act::Remove(plugin) => {
+            Act::Remove(plugin) => kiln_plugin::remove(&plugin, &folder).map(|()| {
                 allowed.remove(&plugin.manifest.id);
-                kiln_plugin::remove(&plugin, &folder)
-            }
+            }),
             Act::Add => match rfd::FileDialog::new().pick_folder() {
                 Some(from) => kiln_plugin::install(&from, &folder).map(drop),
                 None => return,
@@ -384,5 +578,119 @@ impl KilnApp {
             self.settings.allowed_plugins.insert(id, plugin.digest);
         }
         self.refresh_plugins();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use kiln_core::{Settings, SettingsStore};
+    use tokio::runtime::Handle;
+
+    use super::*;
+
+    fn app(directory: &std::path::Path) -> KilnApp {
+        KilnApp::new(
+            &egui::Context::default(),
+            Handle::current(),
+            SettingsStore::new(directory.join("settings.toml")),
+            Settings {
+                check_for_updates: false,
+                ..Settings::default()
+            },
+            None,
+        )
+    }
+
+    #[tokio::test]
+    async fn catalog_failure_can_be_retried() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut app = app(directory.path());
+        let url = "https://example.com/catalog.json";
+        let entry = plugin_catalog::starter_catalog().remove(0);
+        app.plugins.catalog_url = url.into();
+
+        app.plugin_catalog_event(CatalogEvent::Fetched(url.into(), Err("offline".into())));
+        assert!(!app.plugins.fetching);
+        assert_eq!(app.plugins.error.as_deref(), Some("offline"));
+
+        app.plugin_catalog_event(CatalogEvent::Fetched(url.into(), Ok(vec![entry])));
+        assert!(app.plugins.error.is_none());
+        assert_eq!(app.plugins.catalog.len(), 1);
+        assert_eq!(app.settings.plugin_catalog_url, url);
+    }
+
+    #[tokio::test]
+    async fn permission_follows_allow_disable_and_remove() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut app = app(directory.path());
+        app.add_example_plugin(false);
+        assert!(app.plugin_commands().is_empty());
+        let plugin = app.plugins.found[0].as_ref().unwrap().clone();
+        let id = plugin.manifest.id.clone();
+        let digest = plugin.digest.clone();
+
+        app.change_plugins(Act::Allow(id.clone(), digest.clone()));
+        assert_eq!(app.plugin_commands().len(), 2);
+        app.change_plugins(Act::Stop(id.clone()));
+        assert!(app.plugin_commands().is_empty());
+        app.change_plugins(Act::Allow(id.clone(), digest));
+        app.change_plugins(Act::Remove(plugin));
+        assert!(app.plugin_commands().is_empty());
+        assert!(!app.settings.allowed_plugins.contains_key(&id));
+        assert!(!app.plugin_folder().join(&id).exists());
+    }
+
+    #[tokio::test]
+    async fn failed_remove_keeps_the_existing_permission() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut app = app(directory.path());
+        app.add_example_plugin(true);
+        let plugin = app.plugins.found[0].as_ref().unwrap().clone();
+        let id = plugin.manifest.id.clone();
+        let digest = plugin.digest.clone();
+        let module = app.plugin_folder().join(&id).join("plugin.wasm");
+        fs::remove_file(&module).unwrap();
+        fs::create_dir(&module).unwrap();
+
+        app.change_plugins(Act::Remove(plugin));
+        assert!(app.plugins.error.is_some());
+        assert_eq!(app.settings.allowed_plugins.get(&id), Some(&digest));
+    }
+
+    #[tokio::test]
+    async fn failed_catalog_install_preserves_files_and_permission() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut app = app(directory.path());
+        app.add_example_plugin(true);
+        let plugin = app.plugins.found[0].as_ref().unwrap().clone();
+        let id = plugin.manifest.id.clone();
+        let digest = plugin.digest.clone();
+        let place = app.plugin_folder().join(&id);
+        let manifest = place.join("plugin.toml");
+        let module = place.join("plugin.wasm");
+        let before = (fs::read(&manifest).unwrap(), fs::read(&module).unwrap());
+
+        let manifest_text = String::from_utf8(
+            include_bytes!("../../../examples/plugins/tidy/plugin.toml").to_vec(),
+        )
+        .unwrap()
+        .replace("\r\n", "\n")
+        .replace("version = \"1.0.0\"", "version = \"2.0.0\"");
+        let changed = Plugin::from_files(
+            manifest_text.into_bytes(),
+            include_bytes!("../../../examples/plugins/tidy/plugin.wasm").to_vec(),
+        )
+        .unwrap();
+        assert!(changed.install_new(&app.plugin_folder()).is_err());
+        app.plugin_catalog_event(CatalogEvent::Installed(Err("already installed".into())));
+
+        assert_eq!(
+            before,
+            (fs::read(manifest).unwrap(), fs::read(module).unwrap())
+        );
+        assert_eq!(app.settings.allowed_plugins.get(&id), Some(&digest));
+        assert_eq!(app.plugin_commands().len(), 2);
     }
 }

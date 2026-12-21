@@ -15,12 +15,10 @@ Everything else needs the package index, which needs a network connection the fi
 
 ## Installing a library
 
-1. Choose **Packages** (from **Tools** in the left rail, or the command palette with Ctrl+K).
-2. Type the name. Results show installed libraries first, then what the index offers.
-3. Choose **Install** on the one you want. The version that gets installed is the latest one
-   the index lists for your board.
-4. The library appears in the installed list, with its version, and `#include` for it now
-   compiles.
+1. Choose **Libraries** in the left rail or **Library Manager** in the command palette.
+2. Type the name and select **Search**. Results show the latest indexed version and a description.
+3. Select **Install** and confirm. Choose **Installed** to see the installed version.
+4. Add the library's header with `#include` and verify the sketch for your board.
 
 Removing a library is the same screen: pick the installed one, choose **Remove**. Your sketch
 is not touched, so a sketch that needed it will fail to compile afterwards, and say so.

@@ -28,6 +28,11 @@ core 1.8.8 with its compiler and avrdude, and six libraries. On first launch Kil
 the user's data folder and points the Arduino CLI path at the copy, so no system toolchain and
 no network are needed.
 
+Python is used to prepare and test releases. Running a packaged Arduino build uses the
+executables inside the kit. The Windows starter test removes Python and system Arduino tools
+from the child process's PATH. Git integration and the optional PlatformIO backend use their
+respective system tools.
+
 - `tools/starter.py` downloads the Arduino CLI for the host, verifies its SHA-256, installs the
   core and libraries, compiles a sketch that includes every bundled library, then writes
   `manifest.json`. It also removes the runner's `inventory.yaml` and its download caches.
@@ -61,12 +66,12 @@ the workflow files. Branch pushes and pull requests run CI. A `v*` tag runs the 
 workflow and must match the `kiln-app` version exactly.
 
 ```sh
-git tag -a v0.5.0 -m "Kiln 0.5.0"
-git push origin v0.5.0
+git tag -a v0.6.0 -m "Kiln 0.6.0"
+git push origin v0.6.0
 ```
 
 **Pushing the tag publishes automatically after verification.** There is no manual publish step.
-Versions with a suffix like `v0.5.0-rc.1` publish as prereleases without replacing the latest
+Versions with a suffix like `v0.6.0-rc.1` publish as prereleases without replacing the latest
 stable download. Keep published tags immutable: for a fix, raise the version and tag again.
 
 The packages go onto a draft release rather than into the workflow's artifact storage. Release
@@ -100,10 +105,37 @@ The built-in `GITHUB_TOKEN` is sufficient when repository and organization polic
 release creation. Restrict creation of `v*` tags with a repository ruleset. No personal token or
 separate upload server is needed.
 
+## Build an offline ESP32 package
+
+Prepare a portable package with the complete Espressif Arduino 4.0.0 core and its host tools:
+
+```powershell
+cargo build --release --locked -p kiln-app
+python tools/starter.py --with-esp32
+./tools/package.ps1 -WithESP32
+```
+
+On Linux and macOS, use `python3 tools/starter.py --with-esp32` and
+`sh tools/package.sh --with-esp32` after building. Extract the resulting `-esp32` archive
+and use the executable inside. It prepares the bundled tools in Kiln's local data directory
+on first launch, so ESP32 Verify works without a Boards Manager download. Use
+`python tools/check-starter.py <path-to-extracted-kiln>` to check the packaged Uno, ESP32
+and ESP32-C3 builds.
+
+Windows uses the executables in the Espressif core. The Linux and macOS starter kits include
+a checksummed Python Build Standalone runtime so Espressif's build and upload scripts work
+with either a bundled core or a core installed through Boards Manager.
+Kiln uses it only for the bundled Arduino CLI. Its version, source archive and checksum
+are recorded in the kit manifest.
+
+Allow room for the multi-gigabyte SDK, its download cache, the extracted package and its
+private copy. The standard GitHub release includes the lightweight AVR starter kit.
+
 ## The update check
 
-For a public repository, enter this address in Preferences > Updates after replacing OWNER and
-REPO.
+Kiln checks the official GitHub release feed at startup by default. Open the **Update available**
+notification for details, or open **Preferences → Updates** to change startup checks or select
+**Check now**. To use a custom public repository, enter a feed URL in this format:
 
 ```text
 https://github.com/OWNER/REPO/releases/latest/download/latest.json
@@ -112,7 +144,7 @@ https://github.com/OWNER/REPO/releases/latest/download/latest.json
 The feed selects the Windows installer for windows-x86_64, the Linux archive for linux-x86_64
 and the macOS archive for the built architecture. The Windows ZIP is a separate release asset.
 Private repositories require authenticated access which the current updater does not provide.
-The field stays empty unless configured.
+An empty custom feed field uses the official Kiln feed.
 
 Everything goes over HTTPS, redirects included. The download is saved to the Downloads folder
 only if size and SHA-256 match, never over an existing file, and Kiln never starts it.

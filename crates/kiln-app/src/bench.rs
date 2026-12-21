@@ -1,4 +1,7 @@
 use crate::app::KilnApp;
+use crate::components::combo;
+use crate::theme::{SPACE_MD, SPACE_SM, SPACE_XS};
+use crate::views::caption;
 use kiln_build::{run_streaming, CommandSpec};
 use kiln_core::{JobKind, JobStatus};
 use kiln_project::ProjectKind;
@@ -28,24 +31,35 @@ struct Details {
     config_options: Vec<Menu>,
 }
 enum Task {
-    Options(String),
     Pin(String),
     Tests,
     Simulate(std::path::PathBuf),
 }
 type Pending = (Task, u64, Receiver<Result<String, String>>);
+enum BoardOptions {
+    Loading(Receiver<Result<Details, String>>),
+    Ready(Details),
+    Failed(String),
+}
+
 #[derive(Default)]
 pub(crate) struct Bench {
     pending: Option<Pending>,
-    options: Option<(String, Vec<Menu>)>,
+    options: Option<(String, BoardOptions)>,
     pub(crate) output: String,
     filter: String,
     pub simulate_next: bool,
     expected: String,
     analog: u16,
 }
-fn base(id: &str) -> String {
-    id.split(':').take(3).collect::<Vec<_>>().join(":")
+use kiln_build::catalog::base;
+
+fn explicit_option<'a>(id: &'a str, key: &str) -> Option<&'a str> {
+    id.splitn(4, ':')
+        .nth(3)?
+        .split(',')
+        .filter_map(|item| item.split_once('='))
+        .find_map(|(option, value)| (option == key).then_some(value))
 }
 fn set(id: &str, key: &str, value: &str) -> String {
     let mut fields: Vec<_> = id
@@ -89,11 +103,9 @@ impl KilnApp {
         if self.busy || self.agent_busy || self.packages.running {
             return;
         }
-        if !matches!(task, Task::Options(_)) {
-            if let Err(e) = self.save_changes() {
-                self.error = Some(e.to_string());
-                return;
-            }
+        if let Err(e) = self.save_changes() {
+            self.error = Some(e.to_string());
+            return;
         }
         let (tx, rx) = channel();
         let job = self.jobs.start(JobKind::Other);
@@ -147,12 +159,6 @@ impl KilnApp {
         self.busy = false;
         let tests = matches!(task, Task::Tests | Task::Simulate(_));
         let result = result.and_then(|out| match task {
-            Task::Options(id) => serde_json::from_str::<Details>(&out)
-                .map(|d| {
-                    self.bench.options = Some((id, d.config_options));
-                    "Board options loaded"
-                })
-                .map_err(|e| e.to_string()),
             Task::Pin(id) => pin(self.project.as_ref().unwrap().root(), &id, &out)
                 .map(|_| {
                     self.refresh_files();
@@ -192,79 +198,142 @@ impl KilnApp {
         }
         c
     }
+
+    pub(crate) fn invalidate_board_options(&mut self) {
+        self.bench.options = None;
+    }
+
+    fn load_board_options(&mut self, board: String, ctx: egui::Context) {
+        let (tx, rx) = channel();
+        let command = self
+            .cli("board")
+            .args(["details", "--json", "--fqbn", &board]);
+        self.bench.options = Some((board, BoardOptions::Loading(rx)));
+        self.handle.spawn(async move {
+            let result = match run_streaming(&command, None, Default::default()).await {
+                Ok(result) if result.success => {
+                    serde_json::from_str::<Details>(&result.output).map_err(|err| err.to_string())
+                }
+                Ok(result) => Err(result.output.trim().to_owned()),
+                Err(err) => Err(err.to_string()),
+            };
+            let _ = tx.send(result);
+            ctx.request_repaint();
+        });
+    }
+
+    fn board_options(&mut self, ui: &mut egui::Ui, id: &str) -> Option<String> {
+        let board = base(id);
+        if self
+            .bench
+            .options
+            .as_ref()
+            .is_none_or(|(current, _)| *current != board)
+        {
+            self.load_board_options(board.clone(), ui.ctx().clone());
+        }
+        let (_, state) = self.bench.options.as_mut()?;
+        if let BoardOptions::Loading(rx) = state {
+            match rx.try_recv() {
+                Ok(Ok(details)) => *state = BoardOptions::Ready(details),
+                Ok(Err(error)) => *state = BoardOptions::Failed(error),
+                Err(TryRecvError::Disconnected) => {
+                    *state = BoardOptions::Failed("Board options lookup stopped.".into());
+                }
+                Err(TryRecvError::Empty) => {}
+            }
+        }
+        let mut next = None;
+        match state {
+            BoardOptions::Loading(_) => {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label("Reading board options…");
+                });
+            }
+            BoardOptions::Failed(error) => {
+                ui.label("Could not read board options.")
+                    .on_hover_text(error.as_str());
+                if ui.button("Retry").clicked() {
+                    self.load_board_options(board, ui.ctx().clone());
+                }
+            }
+            BoardOptions::Ready(details) => {
+                if details.config_options.is_empty() {
+                    ui.weak("This board has no configurable options.");
+                }
+                for menu in &details.config_options {
+                    let explicit = explicit_option(id, &menu.option);
+                    let selected = menu
+                        .values
+                        .iter()
+                        .find(|value| explicit.map_or(value.selected, |key| key == value.value));
+                    let label = selected.map_or_else(
+                        || explicit.unwrap_or("Default"),
+                        |value| value.value_label.as_str(),
+                    );
+                    ui.label(&menu.option_label);
+                    ui.push_id((&board, &menu.option), |ui| {
+                        combo("board-option")
+                            .width((ui.available_width() - SPACE_MD).max(0.0))
+                            .selected_text(label)
+                            .show_ui(ui, |ui| {
+                                for value in &menu.values {
+                                    if ui
+                                        .selectable_label(
+                                            selected.is_some_and(|item| item.value == value.value),
+                                            &value.value_label,
+                                        )
+                                        .clicked()
+                                    {
+                                        next = Some(set(id, &menu.option, &value.value));
+                                    }
+                                }
+                            })
+                            .response
+                            .on_hover_text(label);
+                    });
+                    ui.add_space(SPACE_XS);
+                }
+            }
+        }
+        next
+    }
+
     pub(crate) fn board_form(&mut self, ui: &mut egui::Ui) {
         let id = self.selected_board.trim().to_owned();
         let Some(p) = self.project.clone() else {
             return;
         };
-        if !self.boards_loading
-            && kiln_build::catalog::core(&id).is_some()
+        if self.boards_loading || self.setup.is_preparing() {
+            return;
+        }
+        ui.add_space(SPACE_SM);
+        if kiln_build::catalog::core(&id).is_some()
             && !kiln_build::catalog::installed(&self.boards, &id)
         {
             self.setup_board(ui);
-            if kiln_build::catalog::is_esp32(&id) {
-                return;
-            }
+            return;
         }
         ui.add_enabled_ui(
             !self.busy && !self.agent_busy && !self.packages.running && !id.is_empty(),
             |ui| {
-                if ui.button("Load board options").clicked() {
-                    self.launch(
-                        Task::Options(base(&id)),
-                        self.cli("board").args(["details", "--json", "--fqbn", &id]),
-                    );
-                }
-                if id.split(':').count() > 3 && ui.small_button("Reset board options").clicked() {
-                    self.bench.options = None;
+                caption(ui, "Board options");
+                if id.split(':').count() > 3 && ui.button("Restore board defaults").clicked() {
                     self.select_target(base(&id));
                     return;
                 }
-                let mut next = None;
-                if let Some((_, menus)) =
-                    self.bench.options.as_ref().filter(|(b, _)| *b == base(&id))
-                {
-                    if menus.is_empty() {
-                        ui.weak("No configurable options.");
-                    }
-                    egui::ScrollArea::vertical()
-                        .id_salt("options")
-                        .max_height(180.)
-                        .show(ui, |ui| {
-                            for m in menus {
-                                let explicit = id.splitn(4, ':').nth(3).and_then(|s| {
-                                    s.split(',')
-                                        .filter_map(|v| v.split_once('='))
-                                        .find(|(k, _)| *k == m.option)
-                                        .map(|(_, v)| v)
-                                });
-                                let label = m
-                                    .values
-                                    .iter()
-                                    .find(|v| explicit.map_or(v.selected, |s| s == v.value));
-                                ui.label(&m.option_label);
-                                egui::ComboBox::from_id_salt(&m.option)
-                                    .selected_text(label.map_or("Default", |v| &v.value_label))
-                                    .show_ui(ui, |ui| {
-                                        for v in &m.values {
-                                            if ui
-                                                .selectable_label(
-                                                    label.is_some_and(|l| l.value == v.value),
-                                                    &v.value_label,
-                                                )
-                                                .clicked()
-                                            {
-                                                next = Some(set(&id, &m.option, &v.value));
-                                            }
-                                        }
-                                    });
-                            }
-                        });
-                }
+                let next = egui::ScrollArea::vertical()
+                    .id_salt(("board-option-menus", base(&id)))
+                    .max_height(136.0)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| self.board_options(ui, &id))
+                    .inner;
                 if let Some(n) = next {
                     self.select_target(n);
                     return;
                 }
+                ui.add_space(SPACE_SM);
                 if let Some(locked) = kiln_build::arduino::locked_board(p.root()) {
                     ui.weak(format!("Pinned · {locked}"));
                     if locked != id && ui.button("Restore pinned target").clicked() {

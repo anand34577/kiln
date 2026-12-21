@@ -17,15 +17,15 @@ use crate::{
     app::{AppMessage, KilnApp},
     components::{
         app_palette, combo, empty_state, field, icon_button, icon_button_enabled, list_row,
-        submitted, text_at, text_button, ButtonKind,
+        segmented, submitted, text_at, text_button, ButtonKind,
     },
     dialogs::dialog,
     icons::Icon,
     theme::{
-        palette, semibold, Palette, SPACE_MD, SPACE_SM, SPACE_XS, STRIP_HEIGHT, TEXT_BODY,
-        TEXT_META, TEXT_SMALL,
+        palette, semibold, Palette, RADIUS_SM, SPACE_MD, SPACE_SM, SPACE_XS, STRIP_HEIGHT,
+        TEXT_BODY, TEXT_META, TEXT_SMALL,
     },
-    views::{caption, file_mark, note, slashed},
+    views::{file_mark, note, slashed},
 };
 
 const HISTORY: usize = 50;
@@ -51,6 +51,7 @@ pub(crate) struct Comparison {
 
 #[derive(Default)]
 pub(crate) struct SourceControl {
+    history_open: bool,
     /// Counts projects, so an answer about an earlier one is dropped.
     epoch: u64,
     stale: bool,
@@ -430,10 +431,62 @@ impl KilnApp {
             .collect();
 
         Frame::new()
-            .inner_margin(Margin::symmetric(SPACE_SM as i8, 0))
+            .inner_margin(Margin::same(SPACE_SM as i8))
             .show(ui, |ui| {
-                self.branch_row(ui, &snapshot, idle);
-                ui.add_space(6.0);
+                Frame::new()
+                    .fill(colors.sunken)
+                    .stroke(Stroke::new(1.0, colors.border))
+                    .corner_radius(egui::CornerRadius::same(RADIUS_SM))
+                    .inner_margin(Margin::same(SPACE_SM as i8))
+                    .show(ui, |ui| {
+                        ui.set_min_width(ui.available_width());
+                        self.branch_row(ui, &snapshot, idle);
+                        ui.add_space(SPACE_SM);
+                        ui.horizontal_wrapped(|ui| {
+                            if let Some(upstream) = &status.upstream {
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(upstream)
+                                            .size(TEXT_META)
+                                            .monospace()
+                                            .color(colors.text_secondary),
+                                    )
+                                    .truncate(),
+                                )
+                                .on_hover_text(upstream);
+                                if status.ahead + status.behind != 0 {
+                                    git_chip(
+                                        ui,
+                                        &format!("{} ahead", status.ahead),
+                                        colors.secondary,
+                                    );
+                                    git_chip(
+                                        ui,
+                                        &format!("{} behind", status.behind),
+                                        colors.warning,
+                                    );
+                                } else {
+                                    git_chip(ui, "In sync", colors.success);
+                                }
+                            } else {
+                                ui.label(
+                                    RichText::new("Local branch")
+                                        .size(TEXT_SMALL)
+                                        .color(colors.muted),
+                                );
+                            }
+                        });
+                    });
+                ui.add_space(SPACE_MD);
+                segmented(
+                    ui,
+                    &[(false, "Changes"), (true, "History")],
+                    &mut self.git.history_open,
+                );
+                if self.git.history_open {
+                    return;
+                }
+                ui.add_space(SPACE_MD);
                 ui.add(
                     TextEdit::multiline(&mut self.git.message)
                         .hint_text(RichText::new("What changed, and why").color(colors.muted))
@@ -442,7 +495,7 @@ impl KilnApp {
                         .margin(Margin::symmetric(10, 6))
                         .font(FontId::proportional(TEXT_SMALL + 0.5)),
                 );
-                ui.add_space(6.0);
+                ui.add_space(SPACE_SM);
                 let everything = staged.is_empty();
                 let label = if everything {
                     "Commit all"
@@ -451,55 +504,85 @@ impl KilnApp {
                 };
                 let ready =
                     idle && !self.git.message.trim().is_empty() && !status.entries.is_empty();
-                if text_button(ui, label, ButtonKind::Primary, ready).clicked() {
-                    self.commit(
-                        everything
-                            .then(|| changed.iter().map(|entry| entry.path.clone()).collect()),
+                ui.horizontal_wrapped(|ui| {
+                    if text_button(ui, label, ButtonKind::Primary, ready).clicked() {
+                        self.commit(
+                            everything
+                                .then(|| changed.iter().map(|entry| entry.path.clone()).collect()),
+                        );
+                    }
+                    let (total, title) = if everything {
+                        (changed.len(), "changed")
+                    } else {
+                        (staged.len(), "staged")
+                    };
+                    git_chip(
+                        ui,
+                        &format!("{total} {title}"),
+                        if everything {
+                            colors.warning
+                        } else {
+                            colors.success
+                        },
                     );
-                }
+                });
             });
-        ui.add_space(SPACE_MD);
+        crate::components::hairline(ui);
+        ui.add_space(SPACE_SM);
 
         ScrollArea::vertical()
-            .id_salt("git-panel")
+            .id_salt(("git-panel", self.git.history_open))
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 Frame::new()
                     .inner_margin(Margin::symmetric(6, 0))
                     .show(ui, |ui| {
-                        if status.entries.is_empty() {
-                            note(ui, "No changes since the last commit.");
+                        if !self.git.history_open {
+                            if status.entries.is_empty() {
+                                note(ui, "No changes since the last commit.");
+                            }
+                            if !staged.is_empty() {
+                                self.entry_list(ui, &colors, "Staged", &staged, true, idle);
+                            }
+                            if !changed.is_empty() {
+                                self.entry_list(ui, &colors, "Unstaged", &changed, false, idle);
+                            }
+                            return;
                         }
-                        if !staged.is_empty() {
-                            self.entry_list(ui, &colors, "Staged", &staged, true, idle);
-                        }
-                        if !changed.is_empty() {
-                            self.entry_list(ui, &colors, "Changes", &changed, false, idle);
-                        }
-                        if !snapshot.log.is_empty() {
-                            ui.add_space(SPACE_MD);
-                            caption(ui, "History");
+                        if snapshot.log.is_empty() {
+                            note(ui, "Make the first commit to start the history.");
                         }
                         for commit in &snapshot.log {
-                            let (rect, response) = list_row(ui, 38.0, false, &commit.subject);
+                            let (rect, response) = list_row(ui, 44.0, false, &commit.subject);
+                            let x = rect.left() + 9.0;
+                            ui.painter().vline(
+                                x,
+                                rect.y_range(),
+                                Stroke::new(1.0, colors.border_strong),
+                            );
+                            ui.painter().circle_filled(
+                                pos2(x, rect.center().y - 8.0),
+                                3.0,
+                                colors.accent,
+                            );
                             text_at(
                                 ui.painter(),
-                                pos2(rect.left() + 6.0, rect.center().y - 8.0),
+                                pos2(rect.left() + 20.0, rect.center().y - 8.0),
                                 Align2::LEFT_CENTER,
                                 &commit.subject,
                                 FontId::proportional(TEXT_SMALL),
                                 colors.text,
-                                rect.width() - 12.0,
+                                rect.width() - 26.0,
                             );
                             text_at(
                                 ui.painter(),
-                                pos2(rect.left() + 6.0, rect.center().y + 8.0),
+                                pos2(rect.left() + 20.0, rect.center().y + 8.0),
                                 Align2::LEFT_CENTER,
                                 &format!("{}, {}", commit.author, commit.when),
                                 FontId::proportional(TEXT_META),
                                 colors.muted,
-                                rect.width() - 12.0,
+                                rect.width() - 26.0,
                             );
                             let hash = commit.hash.clone();
                             if response
@@ -660,6 +743,13 @@ impl KilnApp {
                 Change::Deleted | Change::Conflicted => colors.error,
                 _ => colors.warning,
             };
+            let badge =
+                egui::Rect::from_center_size(pos2(rect.right() - 12.0, y), vec2(17.0, 18.0));
+            ui.painter().rect_filled(
+                badge,
+                egui::CornerRadius::same(RADIUS_SM),
+                tone.gamma_multiply(0.17),
+            );
             text_at(
                 ui.painter(),
                 pos2(rect.right() - 12.0, y),
@@ -676,18 +766,16 @@ impl KilnApp {
                     .max_rect(rect.with_max_x(rect.right() - 22.0))
                     .layout(Layout::right_to_left(Align::Center)),
             );
-            if hot {
-                let icon = if staged { Icon::Minus } else { Icon::Plus };
-                if icon_button_enabled(&mut tools, icon, false, idle, verb).clicked() {
-                    move_over = Some(vec![entry.path.clone()]);
-                }
-                if !staged
-                    && !matches!(change, Change::Untracked | Change::Conflicted)
-                    && icon_button_enabled(&mut tools, Icon::Undo, false, idle, "Discard…")
-                        .clicked()
-                {
-                    self.git.discarding = Some(entry.path.clone());
-                }
+            let icon = if staged { Icon::Minus } else { Icon::Plus };
+            if icon_button_enabled(&mut tools, icon, false, idle, verb).clicked() {
+                move_over = Some(vec![entry.path.clone()]);
+            }
+            if hot
+                && !staged
+                && !matches!(change, Change::Untracked | Change::Conflicted)
+                && icon_button_enabled(&mut tools, Icon::Undo, false, idle, "Discard…").clicked()
+            {
+                self.git.discarding = Some(entry.path.clone());
             }
             if response.on_hover_text(change.label()).clicked() {
                 self.compare(entry, staged);
@@ -844,6 +932,16 @@ impl KilnApp {
         }
         true
     }
+}
+
+fn git_chip(ui: &mut Ui, label: &str, tone: egui::Color32) {
+    Frame::new()
+        .fill(tone.gamma_multiply(0.16))
+        .corner_radius(egui::CornerRadius::same(RADIUS_SM))
+        .inner_margin(Margin::symmetric(6, 3))
+        .show(ui, |ui| {
+            ui.label(RichText::new(label).font(semibold(TEXT_META)).color(tone));
+        });
 }
 
 #[cfg(test)]

@@ -51,6 +51,32 @@ void loop() {
 }
 "#;
 
+const STRUCTURE: &str = r#"namespace hardware {
+
+class StatusLed {
+public:
+    explicit StatusLed(int pin);
+    void begin() { pinMode(pin_, OUTPUT); }
+    void toggle() { digitalWrite(pin_, !digitalRead(pin_)); }
+
+private:
+    int pin_;
+};
+
+StatusLed statusLed(LED_BUILTIN);
+}
+
+void setup() { hardware::statusLed.begin(); }
+void loop() { hardware::statusLed.toggle(); }
+"#;
+
+fn structured(app: &mut KilnApp) {
+    app.editor_text = STRUCTURE.into();
+    app.commit_editor_text();
+    app.console_open = false;
+    app.analyse_now();
+}
+
 struct Shot {
     name: &'static str,
     size: [f32; 2],
@@ -485,6 +511,33 @@ fn shots() -> Vec<Shot> {
             app.activity = Activity::Outline;
             app.analyse_now();
         }),
+        Shot {
+            theme: Theme::Midnight,
+            ..shot("review-structure", structured)
+        },
+        Shot {
+            theme: Theme::Linen,
+            ..shot("review-theme-pair", |app| {
+                structured(app);
+                app.settings.editor_theme = Some(Theme::Midnight);
+            })
+        },
+        shot("review-library-manager", |app| {
+            app.packages.preview_libraries();
+            app.open_libraries();
+        }),
+        shot("review-source-control", |app| {
+            app.activity = Activity::Git;
+            versioned(app);
+        }),
+        shot("review-appearance", |app| {
+            app.settings.editor_theme = Some(Theme::Linen);
+            app.open_settings();
+        }),
+        shot("review-ai-settings", |app| {
+            app.open_settings();
+            app.settings_page = SettingsPage::Assistant;
+        }),
         shot("pins", wired),
         Shot {
             theme: Theme::Light,
@@ -622,6 +675,13 @@ fn shots() -> Vec<Shot> {
             app.add_example_plugin(false);
             app.open_plugins();
         }),
+        shot("bench-board-reference", |app| {
+            app.board_reference
+                .preview(crate::board_reference::Model::DevKit);
+        }),
+        shot("bench-plugin-catalog", |app| {
+            app.open_plugins();
+        }),
         shot("shortcuts", |app| app.show_shortcuts = true),
         shot("new-sketch", |app| {
             app.open_new_project();
@@ -653,6 +713,7 @@ type App<'a> = Harness<'a, (KilnApp, bool)>;
 fn window(shot: &Shot, directory: &Path, pixels: bool) -> App<'static> {
     let settings = Settings {
         theme: shot.theme,
+        check_for_updates: false,
         ..Settings::default()
     };
     let project = shot.project.then(|| {
@@ -673,14 +734,13 @@ fn window(shot: &Shot, directory: &Path, pixels: bool) -> App<'static> {
         settings.clone(),
         project,
     );
-    let builder =
-        Harness::builder()
-            .with_size(shot.size)
-            .with_theme(if shot.theme == Theme::Light {
-                egui::Theme::Light
-            } else {
-                egui::Theme::Dark
-            });
+    let builder = Harness::builder().with_size(shot.size).with_theme(
+        if matches!(shot.theme, Theme::Light | Theme::Linen) {
+            egui::Theme::Light
+        } else {
+            egui::Theme::Dark
+        },
+    );
     let builder = if pixels { builder.wgpu() } else { builder };
     let mut harness = builder.build_ui_state(
         // Fonts take effect one frame after they are installed.
@@ -758,6 +818,12 @@ fn render(shot: &Shot, out: &Path) {
     (shot.act)(&mut harness);
     let image = harness.render().unwrap();
     image.save(out.join(format!("{}.png", shot.name))).unwrap();
+    if shot.name == "bench-board-reference" {
+        use crate::board_reference::Model;
+        for model in [Model::Uno, Model::Nano, Model::DevKit] {
+            std::fs::write(out.join(model.file()), model.svg()).unwrap();
+        }
+    }
 }
 
 /// A frameless sketch to type into, with the caret at its end.
@@ -835,6 +901,40 @@ async fn palette_filters_and_runs_a_command() {
     type_text(&mut app, "motor.h");
     press(&mut app, Modifiers::NONE, Key::Enter);
     assert_eq!(app.state().0.active_file, Some("motor.h".into()));
+
+    press(&mut app, Modifiers::COMMAND | Modifiers::CTRL, Key::P);
+    assert!(app.state().0.quick_open);
+    type_text(&mut app, "Blink.ino");
+    press(&mut app, Modifiers::NONE, Key::Enter);
+    assert_eq!(app.state().0.active_file, Some("Blink.ino".into()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn clicking_debug_keeps_it_visible_in_a_narrow_window() {
+    use egui_kittest::kittest::Queryable;
+    let directory = tempfile::tempdir().unwrap();
+    let mut app = window(
+        &Shot {
+            size: [960., 640.],
+            ..shot("compact-debug", |app| {
+                app.assistant_open = true;
+                app.activity = Activity::Debug;
+            })
+        },
+        directory.path(),
+        false,
+    );
+    app.run_steps(2);
+    for _ in 0..2 {
+        app.get_by(|node| {
+            node.role() == egui::accesskit::Role::Button && node.label().as_deref() == Some("Debug")
+        })
+        .click();
+        app.run_steps(2);
+        assert!(app.state().0.sidebar_open);
+        assert!(!app.state().0.assistant_open);
+        assert_eq!(app.state().0.activity, Activity::Debug);
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -863,6 +963,79 @@ async fn definitions_and_references_follow_the_caret() {
     assert_eq!(state.activity, Activity::Search);
     // Nothing stands on line 6, column 1 but the word `void`.
     assert_eq!(state.insight.query, "void");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn clicking_outline_and_structure_jumps_to_the_symbol() {
+    use egui_kittest::kittest::Queryable;
+    let directory = tempfile::tempdir().unwrap();
+    let mut app = window(
+        &shot("structure-click", structured),
+        directory.path(),
+        false,
+    );
+    app.get_by_label("toggle").click();
+    app.run_steps(3);
+    assert_eq!(app.state().0.cursor_line, 7, "{}", app.state().0.status);
+    assert_eq!(app.state().0.cursor_column, 10);
+    app.state_mut().0.open_outline();
+    app.run_steps(2);
+    app.get_by_label("begin").click();
+    app.run_steps(3);
+    assert_eq!(
+        app.state().0.active_file.as_deref(),
+        Some(Path::new("Blink.ino"))
+    );
+    assert_eq!(app.state().0.cursor_line, 6);
+    let state = &mut app.state_mut().0;
+    let project = state.project.as_ref().unwrap();
+    std::fs::write(project.root().join("motor.h"), "int motorSpeed();\n").unwrap();
+    state.analyse_now();
+    app.run_steps(2);
+    app.get_by_label("Project").click();
+    app.run_steps(2);
+    app.get_by_label("motorSpeed").click();
+    app.run_steps(3);
+    assert_eq!(
+        app.state().0.active_file.as_deref(),
+        Some(Path::new("motor.h"))
+    );
+    assert_eq!(app.state().0.cursor_column, 5);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn library_and_ai_setup_are_reachable_from_the_workbench() {
+    use egui_kittest::kittest::Queryable;
+    let directory = tempfile::tempdir().unwrap();
+    let mut app = window(
+        &shot("discover-tools", |state| {
+            state.packages.preview_libraries();
+            state.agent_config_path = state.settings_store.path().with_file_name("agents.toml");
+            state.open_settings();
+        }),
+        directory.path(),
+        false,
+    );
+    app.get_by_label("AI assistant").click();
+    app.run_steps(2);
+    app.get_by_label("Add AI provider…").click();
+    settle(&mut app, 250);
+    assert!(app.state().0.providers.open);
+    app.get_by_label("Add provider").click();
+    settle_until(&mut app, |app| {
+        !app.state().0.agent_config.providers.is_empty()
+    });
+    assert!(app.state().0.assistant_open);
+    assert_eq!(app.state().0.agent_provider, "claude");
+    settle(&mut app, 300);
+    app.get_by_label("Done").click();
+    app.run_steps(2);
+    app.get_by_label("Cancel").click();
+    app.run_steps(2);
+    app.get_by_label("Libraries").click();
+    app.run_steps(2);
+    assert!(app.state().0.packages.libraries_open());
+    app.get_by_label("Library Manager");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1018,11 +1191,64 @@ async fn a_plugin_runs_only_after_it_was_allowed() {
     app.get_by_label("Apply").click();
     app.run_steps(3);
     assert_eq!(app.state().0.editor_text, SKETCH);
+    {
+        let state = &mut app.state_mut().0;
+        state.editors.lock().unwrap().undo("Blink.ino").unwrap();
+        state.sync_active_editor();
+    }
+    assert_eq!(app.state().0.editor_text, untidy);
     let state = &mut app.state_mut().0;
     state.build_output = "one\ntwo\n".into();
     state.run_plugin("tidy", "lines");
     settle_until(&mut app, |app| app.query_by_label("2").is_some());
     app.get_by_label("2");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "fetches the pinned sample from GitHub"]
+async fn catalog_install_and_allow_work_in_a_temporary_profile() {
+    use egui_kittest::kittest::Queryable;
+
+    let directory = tempfile::tempdir().unwrap();
+    let mut app = window(
+        &shot("bench-plugin-catalog", |app| app.open_plugins()),
+        directory.path(),
+        false,
+    );
+    app.get_by_label("Install").click();
+    settle_until(&mut app, |app| app.query_by_label("Allow").is_some());
+    settle(&mut app, 300);
+    assert!(app.state().0.plugin_commands().is_empty());
+    app.get_by_label("Allow").click();
+    app.run_steps(3);
+    assert!(app.state().0.settings.allowed_plugins.contains_key("tidy"));
+    assert_eq!(app.state().0.plugin_commands().len(), 2);
+    app.get_by_label("Done").click();
+    app.run_steps(3);
+    assert_eq!(app.state().0.plugin_commands().len(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn board_reference_fits_the_minimum_window_and_selects_a_pin() {
+    use crate::board_reference::Model;
+    use egui_kittest::kittest::Queryable;
+
+    let directory = tempfile::tempdir().unwrap();
+    let mut app = window(
+        &Shot {
+            size: [940.0, 620.0],
+            ..shot("bench-board-reference-compact", |app| {
+                app.board_reference.preview(Model::DevKit);
+            })
+        },
+        directory.path(),
+        false,
+    );
+    app.run_steps(3);
+    assert!(app.state().0.board_reference.open);
+    app.get_by_label("Right 4 TX").click();
+    app.run_steps(3);
+    assert!(app.query_by_label("GPIO1 · TX · PWM").is_some());
 }
 
 /// A crash, which never asks about unsaved text, and then the next start.
@@ -1103,6 +1329,7 @@ async fn esp32_starter_opens_a_copy_with_board_selection() {
     assert_eq!(state.current_target().unwrap().id, "esp32:esp32:esp32");
     assert!(state.editor_text.contains("ESP.getChipModel()"));
     state.select_target("esp32:esp32:XIAO_ESP32C3:CDCOnBoot=cdc".into());
+    state.select_listed_target("esp32:esp32:XIAO_ESP32C3".into());
     assert_eq!(
         state.current_target().unwrap().fqbn.as_deref(),
         Some("esp32:esp32:XIAO_ESP32C3:CDCOnBoot=cdc")
@@ -1193,13 +1420,18 @@ async fn changes_are_staged_and_committed_from_the_panel() {
     app.get_by_label("Commit staged").click();
     settle_until(&mut app, |app| {
         let state = &app.state().0;
-        let done = app.query_by_label("Read the sensors").is_some();
-        state.error.is_some() || (done && state.git.changed_files() == 0)
+        state.error.is_some() || state.git.changed_files() == 0
     });
     assert_eq!(app.state().0.error, None);
     assert_eq!(app.state().0.git.changed_files(), 0);
     let text = app.state().0.editor_text.clone();
     assert!(app.state_mut().0.gutter_changes(&text).is_empty());
+    app.get_by(|node| {
+        node.role() == egui::accesskit::Role::RadioButton
+            && node.label().as_deref() == Some("History")
+    })
+    .click();
+    app.run_steps(3);
     app.get_by_label("Read the sensors");
 }
 

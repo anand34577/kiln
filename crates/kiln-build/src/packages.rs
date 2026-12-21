@@ -101,6 +101,15 @@ impl ArduinoBackend {
         self.package_job(catalog, op, query, None).await
     }
 
+    pub async fn library_catalog(&self, op: Operation, query: &str) -> Result<String> {
+        debug_assert!(matches!(op, Operation::List | Operation::Search));
+        let cmd = self
+            .package_command(Catalog::Libraries, op, query)?
+            .arg("--json");
+        let bytes = crate::process::capture_json(&cmd).await?;
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
+    }
+
     async fn package_job(
         &self,
         catalog: Catalog,

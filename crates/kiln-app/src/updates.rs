@@ -1,5 +1,4 @@
-//! Looking for a newer Kiln. Nothing is asked or fetched unless the user set
-//! an address for it, and a downloaded file is never started by Kiln.
+//! Release notifications and user-initiated downloads.
 
 use std::{
     collections::HashMap,
@@ -23,6 +22,9 @@ use crate::{
 
 const MAX_FEED: usize = 256 * 1024;
 const MAX_DOWNLOAD: u64 = 1024 * 1024 * 1024;
+const OFFICIAL_FEED: &str =
+    "https://github.com/anand34577/kiln/releases/latest/download/latest.json";
+const RELEASES: &str = "https://github.com/anand34577/kiln/releases";
 
 /// The kind of computer, as release files are named after it.
 const PLATFORM: &str = platform();
@@ -197,16 +199,20 @@ fn current() -> Version {
 }
 
 impl KilnApp {
-    /// Once at the start, when the user asked for that.
+    /// Once at startup, unless automatic checks are disabled.
     pub(crate) fn check_updates_at_start(&mut self) {
-        if self.settings.check_for_updates && !self.settings.update_feed.trim().is_empty() {
+        if self.settings.check_for_updates {
             self.check_for_updates();
         }
     }
 
     pub(crate) fn check_for_updates(&mut self) {
+        if matches!(self.updates, Updates::Checking | Updates::Downloading(_)) {
+            return;
+        }
         self.updates = Updates::Checking;
-        let feed = self.settings.update_feed.clone();
+        let feed = self.settings.update_feed.trim();
+        let feed = if feed.is_empty() { OFFICIAL_FEED } else { feed }.to_owned();
         let sender = self.message_tx.clone();
         self.handle.spawn(async move {
             let state = match check(&feed, &current()).await {
@@ -227,6 +233,18 @@ impl KilnApp {
             _ => {}
         }
         self.updates = state;
+    }
+
+    pub(crate) fn update_notice(&mut self, ui: &mut Ui) {
+        if matches!(self.updates, Updates::Available(_))
+            && ui
+                .link("Update available")
+                .on_hover_text("Open update preferences")
+                .clicked()
+        {
+            self.open_settings();
+            self.settings_page = crate::dialogs::SettingsPage::Updates;
+        }
     }
 
     fn download_update(&mut self, version: Version, file: File) {
@@ -255,28 +273,21 @@ impl KilnApp {
                 .color(colors.text),
         );
         ui.add_space(SPACE_MD);
-        caption(ui, "Where releases are announced");
-        let feed = &mut self.settings.update_feed;
-        field(ui, feed, "https://…/latest.json", f32::INFINITY);
-        ui.add_space(SPACE_XS);
-        hint(
-            ui,
-            "Kiln has no release server of its own yet. Without an address it never asks for updates.",
-        );
-        ui.add_space(SPACE_SM);
-        let filled = !self.settings.update_feed.trim().is_empty();
-        ui.add_enabled(
-            filled,
-            egui::Checkbox::new(
-                &mut self.settings.check_for_updates,
-                "Check when Kiln starts",
-            ),
+        ui.checkbox(
+            &mut self.settings.check_for_updates,
+            "Check for updates on startup",
         );
         ui.add_space(SPACE_MD);
+        caption(ui, "Custom release feed");
+        let feed = &mut self.settings.update_feed;
+        field(ui, feed, "Use the official GitHub releases", f32::INFINITY);
+        ui.add_space(SPACE_XS);
+        ui.hyperlink_to("View GitHub releases", RELEASES);
+        ui.add_space(SPACE_SM);
         let mut fetch = None;
         let state = self.updates.clone();
         let working = matches!(state, Updates::Checking | Updates::Downloading(_));
-        if text_button(ui, "Check now", ButtonKind::Secondary, filled && !working).clicked() {
+        if text_button(ui, "Check now", ButtonKind::Secondary, !working).clicked() {
             self.check_for_updates();
         }
         ui.add_space(SPACE_SM);

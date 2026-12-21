@@ -79,7 +79,7 @@ button; some boards need that.
 - **Port busy**: another program holds the port, often a serial monitor you left open, or a
   second copy of Kiln. Close it and press Upload again.
 - **Board not in sync** or **stk500_recv(): programmer is not responding** on a clone Nano:
-  the bootloader is the old one. Open **Boards**, choose **Load board options**, and pick
+  the bootloader is the old one. Open **Board → Board options…** and pick
   **ATmega328P (Old Bootloader)**.
 
 ## Building without the window

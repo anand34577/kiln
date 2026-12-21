@@ -100,20 +100,16 @@ impl KilnApp {
                 let selected = self.activity == activity && self.sidebar_open;
                 let tooltip = match activity {
                     Activity::Search => "Search  (Ctrl+Shift+F)",
-                    Activity::Outline => "Outline  (Ctrl+Shift+O)",
+                    Activity::Outline => "Outline · Jump to a symbol  (Ctrl+Shift+O)",
                     _ => activity.label(),
                 };
                 if !rail_button(ui, activity.icon(), selected, tooltip).clicked() {
                     continue;
                 }
-                if selected {
+                if selected && !matches!(activity, Activity::Debug | Activity::Outline) {
                     self.sidebar_open = false;
                     self.persist_preferences();
                 } else {
-                    // A small window has room for one side panel.
-                    if self.compact_layout {
-                        self.assistant_open = false;
-                    }
                     self.show_activity(activity);
                 }
             }
@@ -133,13 +129,26 @@ impl KilnApp {
             }
             if rail_button(
                 ui,
+                Icon::Libraries,
+                self.packages.libraries_open(),
+                "Libraries",
+            )
+            .clicked()
+            {
+                self.open_libraries();
+            }
+            if rail_button(
+                ui,
                 Icon::Packages,
-                self.packages.open,
-                "Boards and libraries",
+                self.packages.boards_open(),
+                "Boards Manager",
             )
             .clicked()
             {
                 self.open_packages();
+            }
+            if rail_button(ui, Icon::Plugin, self.plugins.open, "Plugins").clicked() {
+                self.open_plugins();
             }
         });
     }
@@ -149,6 +158,17 @@ impl KilnApp {
         ui.spacing_mut().item_spacing.y = 0.0;
         panel_header(ui, self.activity.label(), |ui| match self.activity {
             Activity::Explorer => {
+                if icon_button(
+                    ui,
+                    Icon::Outline,
+                    self.settings.structure_open,
+                    "Show or hide structure",
+                )
+                .clicked()
+                {
+                    self.settings.structure_open = !self.settings.structure_open;
+                    self.persist_preferences();
+                }
                 if icon_button(ui, Icon::Refresh, false, "Reload files").clicked() {
                     self.refresh_files();
                 }
@@ -167,12 +187,17 @@ impl KilnApp {
             }
             Activity::Git => self.git_header(ui),
             Activity::Debug => self.debug_header(ui),
-            Activity::Search | Activity::Outline | Activity::Pins | Activity::Utilities => {}
+            Activity::Pins => {
+                if icon_button(ui, Icon::File, false, "Open board reference").clicked() {
+                    self.open_board_reference();
+                }
+            }
+            Activity::Search | Activity::Outline | Activity::Utilities => {}
         });
         match self.activity {
             Activity::Explorer => self.show_explorer_panel(ui),
             Activity::Search => self.show_search_panel(ui),
-            Activity::Outline => self.show_outline_panel(ui),
+            Activity::Outline => self.show_outline_panel(ui, false),
             Activity::Git => self.show_git_panel(ui),
             Activity::Debug => self.show_debug_panel(ui),
             Activity::Boards => self.show_boards_panel(ui),
@@ -183,6 +208,25 @@ impl KilnApp {
 
     fn show_explorer_panel(&mut self, ui: &mut Ui) {
         let colors = palette(self.settings.theme);
+        if self.settings.structure_open && ui.available_height() >= 210.0 {
+            let height = ui.available_height();
+            egui::Panel::bottom("explorer-structure")
+                .default_size((height * 0.40).clamp(125.0, 320.0))
+                .min_size(105.0)
+                .max_size(height - 105.0)
+                .resizable(true)
+                .frame(Frame::new().fill(colors.background))
+                .show(ui, |ui| {
+                    ui.set_min_height(ui.available_height());
+                    panel_header(ui, "Structure", |ui| {
+                        if icon_button(ui, Icon::Close, false, "Hide structure").clicked() {
+                            self.settings.structure_open = false;
+                            self.persist_preferences();
+                        }
+                    });
+                    self.show_outline_panel(ui, true);
+                });
+        }
         Frame::new()
             .inner_margin(Margin::symmetric(SPACE_SM as i8, 0))
             .show(ui, |ui| {
@@ -378,6 +422,7 @@ impl KilnApp {
             );
             let filter = self.board_filter.trim().to_lowercase();
             targets.retain(|(t, _)| kiln_build::catalog::matches(t, &filter));
+            ui.add_space(SPACE_XS);
         }
         if arduino {
             use kiln_build::catalog::{chip_label, esp_chip, is_esp32, ESP_FAMILIES};
@@ -406,6 +451,7 @@ impl KilnApp {
                 let installed = targets.iter().filter(|(_, ready)| *ready).count();
                 note(ui, &format!("{} of {} ready", installed, targets.len()));
             });
+            ui.add_space(SPACE_XS);
         }
         let current = if arduino {
             kiln_build::catalog::base(&self.selected_board)
@@ -479,7 +525,8 @@ impl KilnApp {
     fn show_boards_panel(&mut self, ui: &mut Ui) {
         let colors = palette(self.settings.theme);
         let arduino = self.project.as_ref().map(Project::kind) == Some(ProjectKind::Arduino);
-        let inset = Frame::new().inner_margin(Margin::symmetric(SPACE_SM as i8, 0));
+        let inset = Frame::new().inner_margin(Margin::symmetric(SPACE_SM as i8, SPACE_XS as i8));
+        let details_height = ui.available_height() * 0.58;
         // Ports and the manual entry stay put while the board list scrolls.
         egui::Panel::bottom("board-details")
             .resizable(false)
@@ -490,52 +537,36 @@ impl KilnApp {
                 bottom: SPACE_SM as i8,
             }))
             .show(ui, |ui| {
-                caption(ui, "Ports");
-                let mut chosen = None;
-                if self.ports.is_empty() {
-                    note(ui, "No serial ports found.");
-                }
                 ScrollArea::vertical()
-                    .id_salt("port-list")
-                    .max_height(140.0)
+                    .id_salt("board-settings")
+                    .max_height(details_height)
                     .auto_shrink([false, true])
                     .show(ui, |ui| {
-                        for port in &self.ports {
-                            let selected = self.selected_port == port.name;
-                            let detail = port.description.as_deref().unwrap_or_default();
-                            if menu_row(ui, &port.name, detail, selected) {
-                                chosen = Some(port.name.clone());
-                            }
+                        ui.spacing_mut().item_spacing.y = SPACE_XS;
+                        self.board_details(ui, arduino);
+                        ui.add_space(SPACE_MD);
+                        caption(ui, "Ports");
+                        let mut chosen = None;
+                        if self.ports.is_empty() {
+                            note(ui, "No serial ports found.");
+                        }
+                        ScrollArea::vertical()
+                            .id_salt("port-list")
+                            .max_height(140.0)
+                            .auto_shrink([false, true])
+                            .show(ui, |ui| {
+                                for port in &self.ports {
+                                    let selected = self.selected_port == port.name;
+                                    let detail = port.description.as_deref().unwrap_or_default();
+                                    if menu_row(ui, &port.name, detail, selected) {
+                                        chosen = Some(port.name.clone());
+                                    }
+                                }
+                            });
+                        if let Some(port) = chosen {
+                            self.select_port(port);
                         }
                     });
-                if let Some(port) = chosen {
-                    self.select_port(port);
-                }
-                ui.add_space(SPACE_MD);
-                caption(
-                    ui,
-                    if arduino {
-                        "Board ID (FQBN)"
-                    } else {
-                        "Environment"
-                    },
-                );
-                let response = if arduino {
-                    field(
-                        ui,
-                        &mut self.selected_board,
-                        "arduino:avr:uno",
-                        f32::INFINITY,
-                    )
-                } else {
-                    field(ui, &mut self.selected_environment, "uno", f32::INFINITY)
-                };
-                if response.lost_focus() {
-                    self.persist_preferences();
-                }
-                if arduino {
-                    self.board_form(ui);
-                }
             });
         inset.show(ui, |ui| {
             if !arduino && self.boards.is_empty() {
@@ -544,9 +575,59 @@ impl KilnApp {
             }
             let height = ui.available_height();
             if let Some(id) = self.target_list(ui, height) {
-                self.select_target(id);
+                self.select_listed_target(id);
             }
         });
+    }
+
+    fn board_details(&mut self, ui: &mut Ui, arduino: bool) {
+        if crate::components::text_button(
+            ui,
+            "Board reference…",
+            crate::components::ButtonKind::Quiet,
+            true,
+        )
+        .clicked()
+        {
+            self.open_board_reference();
+        }
+        let (label, selected, hint) = if arduino {
+            ("Board ID (FQBN)", &self.selected_board, "arduino:avr:uno")
+        } else {
+            ("Environment", &self.selected_environment, "uno")
+        };
+        caption(ui, label);
+        let draft = ui.scope_id().with(("target-draft", arduino));
+        let mut id = ui
+            .data_mut(|data| data.remove_temp::<String>(draft))
+            .unwrap_or_else(|| selected.clone());
+        let input = field(ui, &mut id, hint, f32::INFINITY);
+        if input.lost_focus() {
+            if !id.trim().is_empty() && id.trim() != selected {
+                self.select_target(id.trim().to_owned());
+            }
+        } else if input.has_focus() {
+            ui.data_mut(|data| data.insert_temp(draft, id));
+        }
+        if arduino {
+            if let Some(firmware) = pico_firmware(&self.selected_board) {
+                ui.hyperlink_to("MicroPython firmware", firmware)
+                    .on_hover_text("Open the firmware and BOOTSEL instructions for this model. Kiln builds Arduino sketches for this board.");
+            }
+            self.board_form(ui);
+        }
+    }
+
+    pub(crate) fn select_listed_target(&mut self, id: String) {
+        if self.project.as_ref().map(Project::kind) == Some(ProjectKind::Arduino)
+            && kiln_build::catalog::base(&self.selected_board) == id
+        {
+            if !kiln_build::catalog::installed(&self.boards, &id) {
+                self.show_activity(Activity::Boards);
+            }
+            return;
+        }
+        self.select_target(id);
     }
 
     pub(crate) fn editor_history(&mut self, redo: bool) {
@@ -585,6 +666,18 @@ impl KilnApp {
             }
             Err(error) => self.error = Some(error.to_string()),
         }
+    }
+}
+
+fn pico_firmware(id: &str) -> Option<&'static str> {
+    match kiln_build::catalog::base(id).as_str() {
+        "rp2040:rp2040:rpipico" | "arduino:mbed_rp2040:pico" => {
+            Some("https://micropython.org/download/RPI_PICO/")
+        }
+        "rp2040:rp2040:rpipicow" => Some("https://micropython.org/download/RPI_PICO_W/"),
+        "rp2040:rp2040:rpipico2" => Some("https://micropython.org/download/RPI_PICO2/"),
+        "rp2040:rp2040:rpipico2w" => Some("https://micropython.org/download/RPI_PICO2_W/"),
+        _ => None,
     }
 }
 

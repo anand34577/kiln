@@ -16,8 +16,8 @@ use sha2::{Digest, Sha256};
 use wasmi::{Config, Engine, Linker, Module, Store, StoreLimits, StoreLimitsBuilder};
 
 const MANIFEST: &str = "plugin.toml";
-const MAX_MODULE: u64 = 16 * 1024 * 1024;
-const MAX_MANIFEST: u64 = 64 * 1024;
+pub const MAX_MODULE: u64 = 16 * 1024 * 1024;
+pub const MAX_MANIFEST: u64 = 64 * 1024;
 const MAX_TEXT: usize = 16 * 1024 * 1024;
 const MAX_MEMORY: usize = 128 * 1024 * 1024;
 /// Enough for seconds of work, after which a plugin is stopped.
@@ -145,13 +145,28 @@ impl Plugin {
     pub fn load(folder: &Path) -> Result<Self> {
         let text = String::from_utf8(read(&folder.join(MANIFEST), MAX_MANIFEST)?)
             .map_err(|_| PluginError::Invalid(format!("{MANIFEST} is not text")))?;
+        Self::read_parts(text, |name| read(&folder.join(name), MAX_MODULE))
+    }
+
+    /// Validate and retain the exact files fetched from a catalog.
+    pub fn from_files(manifest: Vec<u8>, module: Vec<u8>) -> Result<Self> {
+        if manifest.len() as u64 > MAX_MANIFEST {
+            return Err(PluginError::TooLarge(MANIFEST.into()));
+        }
+        let text = String::from_utf8(manifest)
+            .map_err(|_| PluginError::Invalid(format!("{MANIFEST} is not text")))?;
+        Self::read_parts(text, |_| Ok(module))
+    }
+
+    fn read_parts(text: String, module: impl FnOnce(&str) -> Result<Vec<u8>>) -> Result<Self> {
         let manifest: Manifest = toml::from_str(&text)
             .map_err(|error| PluginError::Invalid(format!("{MANIFEST}: {}", error.message())))?;
         let problem = if !plain_name(&manifest.id) {
             Some("the id may only have letters, digits, - and _".to_owned())
         } else if manifest.name.trim().is_empty() || manifest.commands.is_empty() {
             Some("it needs a name and at least one command".to_owned())
-        } else if Path::new(&manifest.module).components().count() != 1
+        } else if manifest.module.contains(['/', '\\', ':'])
+            || manifest.module.eq_ignore_ascii_case(MANIFEST)
             || Path::new(&manifest.module).file_name().is_none()
         {
             Some("the module has to be next to the manifest".to_owned())
@@ -169,7 +184,10 @@ impl Plugin {
         if let Some(problem) = problem {
             return Err(PluginError::Invalid(format!("{MANIFEST}: {problem}")));
         }
-        let module = read(&folder.join(&manifest.module), MAX_MODULE)?;
+        let module = module(&manifest.module)?;
+        if module.len() as u64 > MAX_MODULE {
+            return Err(PluginError::TooLarge(manifest.module));
+        }
         let mut hash = Sha256::new();
         hash.update((text.len() as u64).to_le_bytes());
         hash.update(text.as_bytes());
@@ -189,6 +207,23 @@ impl Plugin {
         };
         plugin.check()?;
         Ok(plugin)
+    }
+
+    /// Install the validated files as a new plugin without replacing local files.
+    pub fn install_new(&self, folder: &Path) -> Result<()> {
+        fs::create_dir_all(folder)?;
+        let place = folder.join(&self.manifest.id);
+        fs::create_dir(&place)?;
+        let module = place.join(&self.manifest.module);
+        let manifest = place.join(MANIFEST);
+        let result =
+            fs::write(&module, &self.module).and_then(|()| fs::write(&manifest, &self.text));
+        if result.is_err() {
+            let _ = fs::remove_file(&manifest);
+            let _ = fs::remove_file(&module);
+            let _ = fs::remove_dir(place);
+        }
+        result.map_err(Into::into)
     }
 
     fn engine() -> Engine {
@@ -315,8 +350,15 @@ pub fn install(from: &Path, folder: &Path) -> Result<Plugin> {
 /// Remove an installed plugin: its manifest and its module.
 pub fn remove(plugin: &Plugin, folder: &Path) -> Result<()> {
     let place = folder.join(&plugin.manifest.id);
-    fs::remove_file(place.join(MANIFEST))?;
-    fs::remove_file(place.join(&plugin.manifest.module))?;
+    // Keep the manifest until the module is gone. If removal fails, the plugin
+    // remains listed and can be retried instead of leaving an orphaned module.
+    for path in [place.join(&plugin.manifest.module), place.join(MANIFEST)] {
+        match fs::remove_file(path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
     // Stays if someone put other files there.
     let _ = fs::remove_dir(place);
     Ok(())
@@ -384,6 +426,24 @@ mod tests {
         assert_ne!(changed[0].as_ref().unwrap().digest, plugin.digest);
         remove(&plugin, place.path()).unwrap();
         assert!(installed(place.path()).is_empty());
+        assert!(!place.path().join("tidy").exists());
+    }
+
+    #[test]
+    fn a_failed_remove_keeps_the_plugin_retryable() {
+        let source = example();
+        let place = tempfile::tempdir().unwrap();
+        let plugin = install(source.path(), place.path()).unwrap();
+        let module = place.path().join("tidy/plugin.wasm");
+        fs::remove_file(&module).unwrap();
+        fs::create_dir(&module).unwrap();
+
+        assert!(remove(&plugin, place.path()).is_err());
+        assert!(place.path().join("tidy/plugin.toml").is_file());
+        assert_eq!(installed(place.path()).len(), 1);
+
+        fs::remove_dir(&module).unwrap();
+        remove(&plugin, place.path()).unwrap();
         assert!(!place.path().join("tidy").exists());
     }
 

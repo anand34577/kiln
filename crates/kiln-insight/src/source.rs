@@ -42,6 +42,9 @@ pub struct Symbol {
     pub line: usize,
     /// The line of code that introduces it.
     pub text: String,
+    /// Line of the enclosing class, namespace or type in the same file.
+    #[serde(skip)]
+    pub parent_line: Option<usize>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -128,6 +131,11 @@ static TYPE: LazyLock<Regex> = LazyLock::new(|| {
 });
 static MACRO: LazyLock<Regex> =
     LazyLock::new(|| regex(r"(?m)^[ \t]*#[ \t]*define[ \t]+([A-Za-z_]\w*)"));
+static CONSTRUCTOR: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        r"(?m)^[ \t]*(?:explicit[ \t]+|constexpr[ \t]+|virtual[ \t]+)*(~?[A-Za-z_]\w*)\s*\([^;{}()]*\)\s*(?:noexcept\s*)?(?:=[ \t]*(?:default|delete)[ \t]*)?(\{|;|:)",
+    )
+});
 static VARIABLE: LazyLock<Regex> = LazyLock::new(|| {
     regex(
         r"^[ \t]*((?:[A-Za-z_][\w:<>,]*[\s*&]+)+)([A-Za-z_]\w*)\s*(?:\[[^\]]*\]\s*)*(?:=|;|\{|\([^)]*\)\s*;)",
@@ -173,12 +181,60 @@ pub fn symbols(file: &SourceFile) -> Vec<Symbol> {
     let lines: Vec<&str> = file.text.lines().collect();
     let line_at = |byte: usize| starts.partition_point(|start| *start <= byte);
     let mut found: Vec<Symbol> = Vec::new();
-    let mut add = |name: &str, kind, line: usize| {
+    // Keep a sparse index of scope changes, so a member can be linked back
+    // to its enclosing declaration without scanning the file again.
+    let containers: Vec<_> = TYPE
+        .captures_iter(&masked)
+        .map(|capture| {
+            let name = capture.get(1).unwrap();
+            (
+                capture.get(0).unwrap().end() - 1,
+                name.start(),
+                name.as_str(),
+            )
+        })
+        .collect();
+    let mut scopes = vec![(0, None)];
+    let mut hidden = Vec::with_capacity(masked.len());
+    let mut stack = Vec::new();
+    let mut private = 0;
+    let mut active = None;
+    for (at, byte) in masked.bytes().enumerate() {
+        hidden.push(private > 0);
+        match byte {
+            b'{' => {
+                let scope = containers.binary_search_by_key(&at, |entry| entry.0).ok();
+                stack.push((scope, active));
+                if scope.is_some() {
+                    active = scope;
+                    scopes.push((at + 1, active));
+                } else {
+                    private += 1;
+                }
+            }
+            b'}' => {
+                if let Some((scope, previous)) = stack.pop() {
+                    if scope.is_some() {
+                        active = previous;
+                        scopes.push((at + 1, active));
+                    } else {
+                        private -= 1;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let visible = |at: usize| !hidden.get(at).copied().unwrap_or(false);
+    let owner = |at| scopes[scopes.partition_point(|&(start, _)| start <= at) - 1].1;
+    let mut add = |name: &str, kind, at: usize| {
+        let line = line_at(at);
         found.push(Symbol {
             name: name.to_owned(),
             kind,
             path: file.path.clone(),
             line,
+            parent_line: owner(at).map(|i| line_at(containers[i].1)),
             text: lines
                 .get(line - 1)
                 .map(|line| line.trim().trim_end_matches('{').trim_end().to_owned())
@@ -186,33 +242,14 @@ pub fn symbols(file: &SourceFile) -> Vec<Symbol> {
         });
     };
 
-    // Braces that open a type or namespace do not hide what is inside them.
-    let containers: Vec<usize> = TYPE
-        .find_iter(&masked)
-        .map(|found| found.end() - 1)
-        .collect();
-    let mut hidden = Vec::with_capacity(masked.len());
-    let mut stack: Vec<bool> = Vec::new();
-    for (at, byte) in masked.bytes().enumerate() {
-        hidden.push(stack.iter().any(|container| !container));
-        match byte {
-            b'{' => stack.push(containers.binary_search(&at).is_ok()),
-            b'}' => {
-                stack.pop();
-            }
-            _ => {}
-        }
-    }
-    let visible = |at: usize| !hidden.get(at).copied().unwrap_or(false);
-
     for capture in MACRO.captures_iter(&masked) {
         let name = capture.get(1).expect("the name");
-        add(name.as_str(), SymbolKind::Macro, line_at(name.start()));
+        add(name.as_str(), SymbolKind::Macro, name.start());
     }
     for capture in TYPE.captures_iter(&masked) {
         let name = capture.get(1).expect("the name");
         if visible(name.start()) {
-            add(name.as_str(), SymbolKind::Type, line_at(name.start()));
+            add(name.as_str(), SymbolKind::Type, name.start());
         }
     }
     let mut declared = Vec::new();
@@ -224,18 +261,34 @@ pub fn symbols(file: &SourceFile) -> Vec<Symbol> {
         let arguments = capture[3].trim();
         let line = line_at(name.start());
         if &capture[4] == "{" {
-            add(name.as_str(), SymbolKind::Function, line);
+            add(name.as_str(), SymbolKind::Function, name.start());
         } else if arguments.is_empty()
             || arguments == "void"
             || arguments.contains(' ')
             || arguments.contains('*')
         {
-            add(name.as_str(), SymbolKind::Declaration, line);
+            add(name.as_str(), SymbolKind::Declaration, name.start());
         } else {
             // `Servo arm(9);` makes a variable.
             continue;
         }
         declared.push(line);
+    }
+    for capture in CONSTRUCTOR.captures_iter(&masked) {
+        let name = capture.get(1).unwrap();
+        if visible(name.start())
+            && owner(name.start())
+                .is_some_and(|i| containers[i].2 == name.as_str().trim_start_matches('~'))
+            && !declared.contains(&line_at(name.start()))
+        {
+            let kind = if &capture[2] == ";" {
+                SymbolKind::Declaration
+            } else {
+                SymbolKind::Function
+            };
+            add(name.as_str(), kind, name.start());
+            declared.push(line_at(name.start()));
+        }
     }
     for (index, line) in masked.lines().enumerate() {
         if declared.contains(&(index + 1)) || !visible(starts[index]) {
@@ -243,7 +296,11 @@ pub fn symbols(file: &SourceFile) -> Vec<Symbol> {
         }
         if let Some(capture) = VARIABLE.captures(line) {
             if !starts_statement(&capture[1]) {
-                add(&capture[2], SymbolKind::Variable, index + 1);
+                add(
+                    &capture[2],
+                    SymbolKind::Variable,
+                    starts[index] + capture.get(2).unwrap().start(),
+                );
             }
         }
     }
@@ -470,6 +527,25 @@ unsigned long Motor::ticks(void (*callback)(int),
             .map(|(name, kind, line)| (name.to_string(), *kind, *line))
             .collect();
         assert_eq!(found, expected);
+    }
+
+    #[test]
+    fn structure_tracks_namespaces_classes_and_constructors() {
+        let file = SourceFile::new("motor.h", "namespace motion {\nclass Motor {\npublic:\n    explicit Motor(int pin);\n    void run() { int temporary; }\n    int pin_;\n};\n}\n");
+        let outline: Vec<_> = symbols(&file)
+            .into_iter()
+            .map(|symbol| (symbol.name, symbol.line, symbol.parent_line))
+            .collect();
+        assert_eq!(
+            outline,
+            [
+                ("motion".into(), 1, None),
+                ("Motor".into(), 2, Some(1)),
+                ("Motor".into(), 4, Some(2)),
+                ("run".into(), 5, Some(2)),
+                ("pin_".into(), 6, Some(2)),
+            ]
+        );
     }
 
     #[test]

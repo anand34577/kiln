@@ -32,6 +32,7 @@ pub(crate) enum SettingsPage {
     Build,
     Tools,
     Updates,
+    Assistant,
 }
 
 impl KilnApp {
@@ -205,6 +206,7 @@ impl KilnApp {
                             (SettingsPage::Build, "Build"),
                             (SettingsPage::Tools, "Tools"),
                             (SettingsPage::Updates, "Updates"),
+                            (SettingsPage::Assistant, "AI assistant"),
                         ] {
                             let selected = app.settings_page == page;
                             let (rect, response) = list_row(ui, 30.0, selected, name);
@@ -238,6 +240,7 @@ impl KilnApp {
                                     SettingsPage::Build => app.build_settings(ui),
                                     SettingsPage::Tools => app.tool_settings(ui),
                                     SettingsPage::Updates => app.update_settings(ui),
+                                    SettingsPage::Assistant => app.assistant_settings(ui),
                                 }
                             });
                     });
@@ -280,6 +283,7 @@ impl KilnApp {
         }
         let previous = self.settings_backup.take();
         self.show_settings = false;
+        self.agent_provider.clone_from(&self.settings.ai_provider);
         self.persist_preferences();
         apply_theme(context, self.settings.theme, self.settings.density);
         self.status = "Preferences saved".into();
@@ -297,28 +301,65 @@ impl KilnApp {
             key(&previous) != key(&self.settings)
         });
         if tools_changed {
+            if let Some(project) = &self.project {
+                crate::stamp::forget(project.root());
+            }
             self.apply_tool_settings();
         }
     }
 
     fn appearance_settings(&mut self, ui: &mut Ui) {
-        caption(ui, "Theme");
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = SPACE_SM;
-            let width = (ui.available_width() - SPACE_SM * 2.0) / 3.0;
-            let mut chosen = self.settings.theme;
-            for (theme, label) in [
-                (Theme::Dark, "Dark"),
-                (Theme::Light, "Light"),
-                (Theme::HighContrast, "High contrast"),
-            ] {
-                theme_tile(ui, theme, label, width, &mut chosen);
-            }
-            if chosen != self.settings.theme {
-                self.settings.theme = chosen;
-                apply_theme(ui.ctx(), chosen, self.settings.density);
-            }
+        caption(ui, "Workbench theme");
+        let mut chosen = self.settings.theme;
+        for row in Theme::ALL.chunks(3) {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = SPACE_SM;
+                let width = (ui.available_width() - SPACE_SM * 2.0) / 3.0;
+                for &theme in row {
+                    theme_tile(ui, theme, theme.label(), width, &mut chosen);
+                }
+            });
+        }
+        if chosen != self.settings.theme {
+            self.settings.theme = chosen;
+            apply_theme(ui.ctx(), chosen, self.settings.density);
+        }
+        ui.add_space(SPACE_SM);
+        form_row(ui, "Editor theme", "Colors for the code editor", |ui| {
+            combo("editor-theme")
+                .width(156.0)
+                .selected_text(
+                    self.settings
+                        .editor_theme
+                        .map_or("Follow workbench", Theme::label),
+                )
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut self.settings.editor_theme, None, "Follow workbench");
+                    for theme in Theme::ALL {
+                        ui.selectable_value(
+                            &mut self.settings.editor_theme,
+                            Some(theme),
+                            theme.label(),
+                        );
+                    }
+                });
         });
+        let theme = self.settings.editor_theme.unwrap_or(self.settings.theme);
+        let syntax = crate::theme::syntax_colors(theme);
+        Frame::new()
+            .fill(palette(theme).canvas)
+            .corner_radius(CornerRadius::same(RADIUS_SM))
+            .inner_margin(Margin::same(SPACE_MD as i8))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(crate::syntax::Cache::default().job(
+                    "void setup() {\n  Serial.begin(115200);\n}",
+                    &FontId::monospace(TEXT_SMALL),
+                    theme,
+                    crate::syntax::Language::Cpp,
+                    syntax,
+                ));
+            });
         ui.add_space(SPACE_LG);
         form_row(ui, "Density", "Height of rows and controls", |ui| {
             let options = [Density::Comfortable, Density::Compact].map(|d| (d, d.label()));
@@ -335,6 +376,87 @@ impl KilnApp {
                 0.5,
                 190.0,
             );
+        });
+    }
+
+    fn assistant_settings(&mut self, ui: &mut Ui) {
+        let selected = self
+            .agent_config
+            .providers
+            .iter()
+            .find(|provider| provider.id == self.settings.ai_provider);
+        caption(ui, "Provider");
+        if self.agent_config.providers.is_empty() {
+            crate::panels::hint(
+                ui,
+                "Add a hosted model or a model running on this computer.",
+            );
+        } else {
+            combo("preferred-ai-provider")
+                .selected_text(
+                    selected.map_or("Default provider", |provider| provider.display_name()),
+                )
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(
+                        &mut self.settings.ai_provider,
+                        String::new(),
+                        "Default provider",
+                    );
+                    for provider in &self.agent_config.providers {
+                        ui.selectable_value(
+                            &mut self.settings.ai_provider,
+                            provider.id.clone(),
+                            provider.display_name(),
+                        );
+                    }
+                });
+        }
+        ui.add_space(SPACE_MD);
+        let label = if self.agent_config.providers.is_empty() {
+            "Add AI provider…"
+        } else {
+            "Manage providers and keys…"
+        };
+        if text_button(ui, label, ButtonKind::Primary, !self.agent_busy).clicked() {
+            self.open_providers();
+        }
+        ui.add_space(SPACE_MD);
+        caption(ui, "Modes");
+        let colors = app_palette(ui);
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = SPACE_SM;
+            let width = (ui.available_width() - 2.0 * SPACE_SM) / 3.0;
+            for (icon, name, use_case) in [
+                (Icon::Search, "Ask", "Understand code and diagnostics"),
+                (Icon::File, "Edit", "Prepare changes for review"),
+                (Icon::Play, "Agent", "Build, test and request approval"),
+            ] {
+                Frame::new()
+                    .fill(colors.sunken)
+                    .stroke(Stroke::new(1.0, colors.border))
+                    .corner_radius(CornerRadius::same(RADIUS_SM))
+                    .inner_margin(Margin::same(SPACE_SM as i8))
+                    .show(ui, |ui| {
+                        ui.allocate_ui_with_layout(
+                            vec2(width - 2.0 * SPACE_SM - 2.0, 60.0),
+                            Layout::top_down(Align::Min),
+                            |ui| {
+                                ui.horizontal(|ui| {
+                                    let (rect, _) =
+                                        ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
+                                    icons::paint(ui.painter(), icon, rect, colors.accent);
+                                    ui.label(
+                                        RichText::new(name)
+                                            .font(semibold(TEXT_SMALL))
+                                            .color(colors.text),
+                                    );
+                                });
+                                ui.add_space(SPACE_XS);
+                                crate::panels::hint(ui, use_case);
+                            },
+                        );
+                    });
+            }
         });
     }
 
@@ -851,11 +973,18 @@ impl KilnApp {
     pub(crate) fn show_command_palette(&mut self, ui: &mut Ui) {
         let colors = palette(self.settings.theme);
         let query = self.command_query.trim().to_lowercase();
-        let entries: Vec<_> = match query.strip_prefix(':') {
+        let entries: Vec<_> = match query.strip_prefix(':').filter(|_| !self.quick_open) {
             Some(line) => self.line_entry(line.trim()).into_iter().collect(),
             None => palette_entries(self)
                 .into_iter()
-                .filter(|entry| entry.matches(&query))
+                .filter(|entry| {
+                    if self.quick_open {
+                        matches!(entry.action, PaletteAction::OpenFile(_))
+                            && (query.is_empty() || entry.matches(&query))
+                    } else {
+                        entry.matches(&query)
+                    }
+                })
                 .collect(),
         };
         let last = entries.len().saturating_sub(1);
@@ -897,9 +1026,14 @@ impl KilnApp {
                             let (mark, _) =
                                 ui.allocate_exact_size(egui::Vec2::splat(16.0), Sense::hover());
                             icons::paint(ui.painter(), Icon::Search, mark, colors.muted);
+                            let hint = if self.quick_open {
+                                "Open a project file by name"
+                            } else {
+                                "Type a command, file or function, or : and a line"
+                            };
                             let input = ui.add(
                                 TextEdit::singleline(&mut self.command_query)
-                                    .hint_text("Type a command, file or function, or : and a line")
+                                    .hint_text(hint)
                                     .desired_width(f32::INFINITY)
                                     .font(FontId::proportional(14.0))
                                     .min_size(vec2(0.0, 28.0))
@@ -973,8 +1107,10 @@ impl KilnApp {
     fn run_palette_action(&mut self, action: PaletteAction, context: &egui::Context) {
         match action {
             PaletteAction::Packages => self.open_packages(),
+            PaletteAction::Libraries => self.open_libraries(),
             PaletteAction::Providers => self.open_providers(),
             PaletteAction::Plugins => self.open_plugins(),
+            PaletteAction::BoardReference => self.open_board_reference(),
             PaletteAction::Examples => self.open_examples(),
             PaletteAction::GoToLine(line) => self.pending_jump = Some((line, 1)),
             PaletteAction::RunPlugin(plugin, command) => self.run_plugin(&plugin, &command),
@@ -1066,10 +1202,12 @@ impl PaletteEntry {
 #[derive(Clone)]
 enum PaletteAction {
     Plugins,
+    BoardReference,
     Examples,
     GoToLine(usize),
     RunPlugin(String, String),
     Packages,
+    Libraries,
     Providers,
     OpenProject,
     OpenRecent(PathBuf),
@@ -1156,7 +1294,6 @@ fn palette_entries(app: &KilnApp) -> Vec<PaletteEntry> {
             );
         }
         add("AI providers and keys", "", "", Action::Providers);
-        add("Plugins", "Add, allow or remove", "", Action::Plugins);
         for (plugin, command, title, name) in app.plugin_commands() {
             let detail = format!("Plugin {name}");
             add(&title, &detail, "", Action::RunPlugin(plugin, command));
@@ -1169,6 +1306,18 @@ fn palette_entries(app: &KilnApp) -> Vec<PaletteEntry> {
         add("Restart clangd", detail, "", Action::RestartLanguage);
         add("New file", "", "", Action::NewFile);
     }
+    add(
+        "Plugins",
+        "Discover, install and manage",
+        "",
+        Action::Plugins,
+    );
+    add(
+        "Board reference",
+        "Physical headers and SVG pinouts",
+        "",
+        Action::BoardReference,
+    );
     add("Open folder", "", "Ctrl+O", Action::OpenProject);
     add("New sketch", "", "Ctrl+N", Action::NewSketch);
     let detail = "From installed libraries";
@@ -1200,10 +1349,23 @@ fn palette_entries(app: &KilnApp) -> Vec<PaletteEntry> {
         );
         add("Rescan files, boards and ports", "", "", Action::Refresh);
     }
-    add("Install boards and libraries", "", "", Action::Packages);
+    add(
+        "Boards Manager",
+        "Install board support",
+        "",
+        Action::Packages,
+    );
+    add(
+        "Library Manager",
+        "Search and install Arduino libraries",
+        "",
+        Action::Libraries,
+    );
     for (label, theme) in [
         ("Use dark theme", Theme::Dark),
         ("Use light theme", Theme::Light),
+        ("Use Midnight theme", Theme::Midnight),
+        ("Use Linen theme", Theme::Linen),
         ("Use high contrast theme", Theme::HighContrast),
     ] {
         if app.settings.theme != theme {
@@ -1299,6 +1461,7 @@ const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
             ("Ctrl+K", "Commands, files and functions"),
             ("Ctrl+Shift+F", "Search in every file"),
             ("Ctrl+Shift+O", "Outline"),
+            ("Ctrl+P", "Quick open project file"),
             ("Ctrl+B", "Sidebar"),
             ("Ctrl+J", "Bottom panel"),
             ("Ctrl+`", "Terminal"),

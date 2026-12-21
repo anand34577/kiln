@@ -21,6 +21,11 @@ above, checks its SHA-256 (`fabe42e0eb…` for Windows), installs the core and l
 `ARDUINO_DIRECTORIES_*` pointed at the kit, compiles a sketch that includes every bundled
 library, and only then writes `manifest.json`.
 
+The Linux and macOS starter kits also carry the portable CPython 3.12 distribution
+from [Python Build Standalone](https://docs.astral.sh/python-build-standalone/).
+The kit manifest lists the pinned archive and SHA-256. The distribution's included
+notices stay with the files under `starter/data/kiln-python`.
+
 ## Bundled libraries
 
 | Library | Version | Upstream | License file in the kit |

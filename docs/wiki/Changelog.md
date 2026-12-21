@@ -4,6 +4,18 @@ What changed in each release, written for the person using the program rather th
 who wrote it. The repository's [CHANGELOG.md](https://github.com/anand34577/kiln/blob/main/CHANGELOG.md)
 has the same list with more detail.
 
+## 0.6.0, December 2026
+
+**Exact board references and community plugins.** Choose the physical Uno R3, classic Nano or
+ESP32-DevKitC V4 with WROOM-32E to see its headers, search pins and export an SVG. Discover
+plugins from the starter catalog or an HTTPS JSON catalog; Kiln checks each download and asks
+for permission to the exact version before it can run.
+
+**A more useful everyday workbench.** Outline and Structure are clickable, files open quickly,
+workbench and editor themes are independent, Libraries has its own rail, and Git and AI setup
+are available from the workbench. Builds keep separate folders by board, with self-contained
+starter toolchains for offline use.
+
 ## 0.5.0, December 2026
 
 **Arduino ESP32 support.** Every selectable board in Arduino-ESP32 4.0.0, all 423 of them,

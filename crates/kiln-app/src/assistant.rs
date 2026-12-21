@@ -374,6 +374,7 @@ impl KilnApp {
                 self.open_providers();
             }
             if providers.len() > 1 {
+                let before = self.agent_provider.clone();
                 let current = providers
                     .iter()
                     .find(|provider| provider.id == self.agent_provider)
@@ -394,6 +395,9 @@ impl KilnApp {
                             );
                         }
                     });
+                if before != self.agent_provider {
+                    self.persist_preferences();
+                }
             }
         });
         if providers.is_empty() {

@@ -88,6 +88,12 @@ impl KilnApp {
                 if self.project.is_some() {
                     self.panel_toggles(ui);
                     ui.add_space(SPACE_SM);
+                } else if action_button(ui, "AI", Some(Icon::Assistant), ButtonKind::Quiet, true)
+                    .on_hover_text("Set up the AI assistant")
+                    .clicked()
+                {
+                    self.open_settings();
+                    self.settings_page = crate::dialogs::SettingsPage::Assistant;
                 }
                 if command_trigger(ui, &colors, self.compact_layout).clicked() {
                     self.open_command_palette();
@@ -330,6 +336,7 @@ impl KilnApp {
     fn board_popup(&mut self, response: &Response, arduino: bool) {
         let mut chosen = None;
         let mut packages = false;
+        let mut options = false;
         egui::Popup::menu(response)
             .width(340.0)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
@@ -357,6 +364,10 @@ impl KilnApp {
                 chosen = self.target_list(ui, 320.0);
                 if arduino {
                     ui.separator();
+                    if menu_row(ui, "Board options…", "", false) {
+                        options = true;
+                        ui.close();
+                    }
                     if menu_row(ui, "Install boards…", "", false) {
                         packages = true;
                         ui.close();
@@ -367,7 +378,10 @@ impl KilnApp {
                 }
             });
         if let Some(id) = chosen {
-            self.select_target(id);
+            self.select_listed_target(id);
+        }
+        if options {
+            self.show_activity(crate::app::Activity::Boards);
         }
         if packages {
             self.open_packages();
@@ -444,14 +458,32 @@ impl KilnApp {
 
     fn panel_toggles(&mut self, ui: &mut Ui) {
         let mut changed = false;
-        if icon_button(
-            ui,
-            Icon::PanelRight,
-            self.assistant_open,
-            "Assistant  (Ctrl+Shift+A)",
-        )
-        .clicked()
-        {
+        let assistant = if self.compact_layout {
+            icon_button(
+                ui,
+                Icon::Assistant,
+                self.assistant_open,
+                "AI assistant  (Ctrl+Shift+A)",
+            )
+        } else {
+            action_button(
+                ui,
+                "AI assistant",
+                Some(Icon::Assistant),
+                ButtonKind::Quiet,
+                true,
+            )
+            .on_hover_text("AI assistant  (Ctrl+Shift+A)")
+        };
+        assistant.widget_info(|| {
+            egui::WidgetInfo::selected(
+                egui::Role::Button,
+                true,
+                self.assistant_open,
+                "Toggle AI assistant panel",
+            )
+        });
+        if assistant.clicked() {
             self.assistant_open = !self.assistant_open;
             changed = true;
         }

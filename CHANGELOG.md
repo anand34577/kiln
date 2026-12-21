@@ -4,6 +4,21 @@ All notable changes to Kiln are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0] - 2026-12-21
+
+### Added
+
+- Add clickable Outline and resizable Structure panes, quick file opening, and independent
+  workbench and editor themes.
+- Add a dedicated Libraries rail, board-aware library management, Git status and history, and
+  configurable AI providers.
+- Add exact physical board references for Uno R3, classic Nano and ESP32-DevKitC V4 with
+  WROOM-32E, with pin search, details and SVG export.
+- Discover community plugins from the pinned starter catalog or an HTTPS JSON catalog, with
+  bounded downloads, digest-checked installation and per-version permission.
+- Keep board-specific build folders separate and ship self-contained starter toolchains for
+  offline Arduino and ESP32 builds.
+
 ## [0.5.0] - 2026-12-21
 
 ### Added

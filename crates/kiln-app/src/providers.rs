@@ -209,6 +209,17 @@ impl KilnApp {
                 self.reload_agent_config();
                 self.status = format!("Added {}", provider.display_name());
                 self.agent_provider = provider.id.clone();
+                self.settings.ai_provider = provider.id.clone();
+                self.assistant_open = true;
+                if let Some(backup) = &mut self.settings_backup {
+                    backup.ai_provider = provider.id.clone();
+                    backup.assistant_open = true;
+                    if let Err(error) = self.settings_store.save(backup) {
+                        tracing::warn!(%error, "could not save the selected AI provider");
+                    }
+                } else {
+                    self.persist_preferences();
+                }
                 let preset = self.providers.preset;
                 self.providers.choose(preset);
                 self.providers.error = None;
@@ -352,7 +363,7 @@ impl KilnApp {
                 if text_button(ui, "Add provider", ButtonKind::Primary, ready).clicked() {
                     add = true;
                 }
-                if text_button(ui, "Done", ButtonKind::Secondary, true).clicked() {
+                if text_button(ui, "Done", ButtonKind::Secondary, !form.working).clicked() {
                     done = true;
                 }
             },

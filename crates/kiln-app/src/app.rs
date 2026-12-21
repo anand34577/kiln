@@ -44,6 +44,7 @@ pub(crate) enum AppMessage {
     Debug(u64, crate::debugger::DebugNews),
     Language(u64, crate::language::LanguageNews),
     Plugin(crate::plugins::Answer),
+    PluginCatalog(crate::plugins::CatalogEvent),
     Updates(crate::updates::Updates),
     Examples(Result<Vec<kiln_build::Example>, String>),
     Insight(u64, crate::insight::Found),
@@ -170,6 +171,7 @@ pub struct KilnApp {
     pub(crate) compact_layout: bool,
     pub(crate) command_palette_open: bool,
     pub(crate) command_query: String,
+    pub(crate) quick_open: bool,
     pub(crate) command_index: usize,
     pub(crate) file_filter: String,
     pub(crate) active_file: Option<PathBuf>,
@@ -227,6 +229,7 @@ pub struct KilnApp {
     pub(crate) debug: crate::debugger::Debugger,
     pub(crate) language: crate::language::LanguageServer,
     pub(crate) plugins: crate::plugins::Plugins,
+    pub(crate) board_reference: crate::board_reference::BoardsReference,
     pub(crate) updates: crate::updates::Updates,
     pub(crate) sessions: crate::session::Sessions,
     pub(crate) examples: crate::examples::Examples,
@@ -300,6 +303,7 @@ impl KilnApp {
             .into_owned();
         let selected_port = settings.port.clone().unwrap_or_default();
         let selected_board = settings.board.clone();
+        let agent_provider = settings.ai_provider.clone();
         let selected_environment = settings
             .platformio_environment
             .clone()
@@ -350,6 +354,7 @@ impl KilnApp {
             compact_layout: false,
             command_palette_open: false,
             command_query: String::new(),
+            quick_open: false,
             command_index: 0,
             file_filter: String::new(),
             active_file: None,
@@ -389,7 +394,7 @@ impl KilnApp {
             terminal_focus_pending: false,
             completion: Default::default(),
             agent_mode: AgentMode::Ask,
-            agent_provider: String::new(),
+            agent_provider,
             agent_prompt: String::new(),
             assistant: Default::default(),
             providers: Default::default(),
@@ -397,6 +402,7 @@ impl KilnApp {
             debug: Default::default(),
             language: Default::default(),
             plugins: Default::default(),
+            board_reference: Default::default(),
             updates: Default::default(),
             sessions: Default::default(),
             examples: Default::default(),
@@ -882,6 +888,13 @@ impl KilnApp {
         let profile = self.builds.profile.clone();
         let header = self.builds.header.take();
         let mut request = BuildRequest::new(project.root().to_path_buf(), target);
+        if project.kind() == ProjectKind::Arduino {
+            request.build_dir = crate::stamp::arduino_cache(
+                project.root(),
+                &request.target,
+                &self.settings.arduino_cli,
+            );
+        }
         request.port = (!self.selected_port.is_empty()).then(|| self.selected_port.clone());
         request.clean = header.is_some() || force;
         request.secret_include = header.as_ref().map(|d| d.path().to_owned());
@@ -1046,12 +1059,16 @@ impl KilnApp {
     pub(crate) fn show_activity(&mut self, activity: Activity) {
         self.activity = activity;
         self.sidebar_open = true;
+        if self.compact_layout {
+            self.assistant_open = false;
+        }
         self.persist_preferences();
     }
 
     pub(crate) fn open_command_palette(&mut self) {
         self.command_palette_open = true;
         self.command_query.clear();
+        self.quick_open = false;
         self.command_index = 0;
         self.dialog_focus = true;
     }
@@ -1298,7 +1315,13 @@ impl KilnApp {
                         Ok(message) => {
                             kiln_core::tools::forget();
                             self.status = "Package command finished".into();
-                            self.refresh_boards();
+                            if self.packages.changed_installation() {
+                                if let Some(project) = &self.project {
+                                    crate::stamp::forget(project.root());
+                                }
+                                self.restart_language_server();
+                                self.refresh_boards();
+                            }
                             message
                         }
                         Err(error) => {
@@ -1344,7 +1367,10 @@ impl KilnApp {
                     }
                     self.boards_loading = false;
                     match result {
-                        Ok(boards) => self.boards = boards,
+                        Ok(boards) => {
+                            self.boards = boards;
+                            self.invalidate_board_options();
+                        }
                         Err(error) => self.error = Some(format!("Could not load boards: {error}")),
                     }
                 }
@@ -1355,6 +1381,7 @@ impl KilnApp {
                 AppMessage::Debug(epoch, news) => self.debug_news(epoch, news),
                 AppMessage::Language(epoch, news) => self.language_news(epoch, news),
                 AppMessage::Plugin(answer) => self.plugin_answered(answer),
+                AppMessage::PluginCatalog(event) => self.plugin_catalog_event(event),
                 AppMessage::Updates(state) => self.updates_news(state),
                 AppMessage::Examples(found) => self.examples_found(found),
                 AppMessage::Insight(epoch, found) => self.accept_insight(epoch, found),
@@ -1499,6 +1526,7 @@ impl KilnApp {
         self.settings.sidebar_open = self.sidebar_open;
         self.settings.console_open = self.console_open;
         self.settings.assistant_open = self.assistant_open;
+        self.settings.ai_provider.clone_from(&self.agent_provider);
         self.settings.baud_rate = self.baud_rate;
         self.settings.line_ending = self.line_ending;
         self.settings.window_size = self.window_size;
@@ -1517,6 +1545,7 @@ impl KilnApp {
             || self.providers.open
             || self.examples.open
             || self.plugins.showing()
+            || self.board_reference.open
             || self.git.discarding.is_some()
             || self.packages.open
             || self.show_settings
@@ -1562,6 +1591,11 @@ impl KilnApp {
                 self.open_outline();
             }
             if !self.terminal_focused {
+                if pressed(Modifiers::COMMAND, Key::P) {
+                    self.open_command_palette();
+                    self.quick_open = true;
+                    return;
+                }
                 if pressed(Modifiers::SHIFT, Key::F5) {
                     self.stop_debugging();
                 }
@@ -1723,6 +1757,10 @@ impl eframe::App for KilnApp {
             || self.second.connected()
             || self.monitoring()
             || self.setup.is_preparing()
+            || matches!(
+                self.updates,
+                crate::updates::Updates::Checking | crate::updates::Updates::Downloading(_)
+            )
         {
             context.request_repaint_after(Duration::from_millis(33));
         }
@@ -1863,6 +1901,10 @@ impl KilnApp {
         }
         if self.plugins.showing() {
             self.show_plugin_answer(ui);
+            return;
+        }
+        if self.board_reference.open {
+            self.show_board_reference(ui);
             return;
         }
         if self.packages.open {

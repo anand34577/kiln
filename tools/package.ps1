@@ -7,7 +7,8 @@
 param(
     [string]$BaseUrl = '',
     [string]$Notes = '',
-    [switch]$NoInstaller
+    [switch]$NoInstaller,
+    [switch]$WithESP32
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -19,14 +20,19 @@ $version = $Matches[1]
 $dist = Join-Path $root 'target\dist'
 New-Item -ItemType Directory -Force $dist | Out-Null
 
-$kit = Join-Path $root 'target/starter'
+$kit = Join-Path $root $(if ($WithESP32) { 'target/starter-esp32' } else { 'target/starter' })
 if (-not (Test-Path (Join-Path $kit 'manifest.json'))) { throw 'Run python tools/starter.py to prepare offline tools.' }
 $made = @()
 $name = "kiln-$version-windows-x86_64"
+if ($WithESP32) {
+    if ($BaseUrl) { throw 'The offline ESP32 archive uses separate distribution.' }
+    $name += '-esp32'
+    $NoInstaller = $true
+}
 $zip = Join-Path $dist "$name.zip"
 $stage = Join-Path (Join-Path $dist ([guid]::NewGuid().ToString())) $name
 New-Item -ItemType Directory -Force $stage | Out-Null
-Copy-Item -LiteralPath $kit -Destination $stage -Recurse -Force
+Copy-Item -LiteralPath $kit -Destination (Join-Path $stage 'starter') -Recurse -Force
 Copy-Item $program, (Join-Path $root 'README.md'), (Join-Path $root 'LICENSE') $stage -Force
 Copy-Item (Join-Path $root 'assets\fonts\*-OFL.txt') $stage -Force
 Copy-Item (Join-Path $root 'docs') $stage -Recurse -Force
@@ -41,7 +47,13 @@ foreach ($relative in @(
     New-Item -ItemType Directory -Path (Split-Path -Parent $dest) -Force | Out-Null
     Copy-Item -LiteralPath (Join-Path $root $relative) -Destination $dest
 }
-Compress-Archive -Path $stage -DestinationPath $zip -Force
+if ($WithESP32) {
+    # Use libarchive ZIP64 for the multi-gigabyte kit.
+    tar.exe -a -cf $zip -C (Split-Path -Parent $stage) $name
+    if ($LASTEXITCODE -ne 0) { throw 'ESP32 archive creation failed' }
+} else {
+    Compress-Archive -Path $stage -DestinationPath $zip -Force
+}
 $made += $zip
 # A leftover staging folder in dist is how an older extraction gets picked by a
 # wildcard later, so the copy is removed once the archive exists.
@@ -59,7 +71,8 @@ if (-not $NoInstaller) {
 $sums = foreach ($file in $made) {
     '{0}  {1}' -f (Get-FileHash $file -Algorithm SHA256).Hash.ToLower(), (Split-Path -Leaf $file)
 }
-[IO.File]::WriteAllLines((Join-Path $dist 'SHA256SUMS-windows.txt'), [string[]]$sums)
+$checksumFile = if ($WithESP32) { 'SHA256SUMS-windows-esp32.txt' } else { 'SHA256SUMS-windows.txt' }
+[IO.File]::WriteAllLines((Join-Path $dist $checksumFile), [string[]]$sums)
 
 if ($BaseUrl) {
     $file = $made[-1]

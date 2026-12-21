@@ -5,6 +5,9 @@ use egui::{pos2, vec2, Color32, CornerRadius, Painter, Pos2, Rect, Shape, Stroke
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Icon {
     Packages,
+    Libraries,
+    Plugin,
+    Assistant,
     Explorer,
     Outline,
     Pins,
@@ -60,6 +63,57 @@ pub(crate) fn paint(painter: &Painter, icon: Icon, rect: Rect, color: Color32) {
         painter.add(Shape::line(points, stroke));
     };
     match icon {
+        Icon::Plugin => {
+            line(vec![
+                point(0.22, 0.23),
+                point(0.40, 0.23),
+                point(0.40, 0.11),
+                point(0.60, 0.11),
+                point(0.60, 0.23),
+                point(0.79, 0.23),
+                point(0.79, 0.43),
+                point(0.89, 0.43),
+                point(0.89, 0.61),
+                point(0.79, 0.61),
+                point(0.79, 0.80),
+                point(0.22, 0.80),
+                point(0.22, 0.61),
+                point(0.10, 0.61),
+                point(0.10, 0.43),
+                point(0.22, 0.43),
+                point(0.22, 0.23),
+            ]);
+        }
+        Icon::Libraries => {
+            for x in [0.16, 0.39] {
+                painter.rect_stroke(
+                    Rect::from_min_max(point(x, 0.19), point(x + 0.18, 0.8)),
+                    corner,
+                    stroke,
+                    StrokeKind::Inside,
+                );
+            }
+            line(vec![
+                point(0.66, 0.23),
+                point(0.88, 0.78),
+                point(0.74, 0.82),
+                point(0.53, 0.28),
+                point(0.66, 0.23),
+            ]);
+        }
+        Icon::Assistant => {
+            line(vec![
+                point(0.50, 0.10),
+                point(0.61, 0.39),
+                point(0.90, 0.50),
+                point(0.61, 0.61),
+                point(0.50, 0.90),
+                point(0.39, 0.61),
+                point(0.10, 0.50),
+                point(0.39, 0.39),
+                point(0.50, 0.10),
+            ]);
+        }
         Icon::Explorer | Icon::Folder => {
             line(vec![
                 point(0.12, 0.32),

@@ -11,7 +11,7 @@ use crate::{
     components::{app_palette, field, segmented, submitted, text_at, text_button, ButtonKind},
     dialogs::dialog,
     panels::hint,
-    theme::{SPACE_MD, SPACE_SM, TEXT_BODY, TEXT_SMALL},
+    theme::{SPACE_SM, TEXT_BODY, TEXT_SMALL},
 };
 
 #[derive(Default)]
@@ -26,6 +26,32 @@ pub(crate) struct Packages {
     /// What the output on screen came from.
     pub shown: Option<Operation>,
     pending: Option<(Operation, String)>,
+}
+
+impl Packages {
+    pub(crate) fn libraries_open(&self) -> bool {
+        self.open && self.catalog == Catalog::Libraries
+    }
+
+    pub(crate) fn boards_open(&self) -> bool {
+        self.open && self.catalog == Catalog::Boards
+    }
+
+    pub(crate) fn changed_installation(&self) -> bool {
+        matches!(self.shown, Some(Operation::Install | Operation::Remove))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn preview_libraries(&mut self) {
+        self.catalog = Catalog::Libraries;
+        self.shown = Some(Operation::Search);
+        self.query = "Adafruit".into();
+        self.output = serde_json::json!({"libraries": [
+            {"name": "Adafruit NeoPixel", "latest": {"version": "1.15.0", "sentence": "Drive addressable RGB LEDs"}},
+            {"name": "Adafruit GFX Library", "latest": {"version": "1.12.0", "sentence": "Graphics primitives for embedded displays"}},
+            {"name": "Adafruit BusIO", "latest": {"version": "1.17.0", "sentence": "Shared I²C and SPI device interfaces"}}
+        ]}).to_string();
+    }
 }
 
 /// A package parsed out of the command's output.
@@ -76,9 +102,24 @@ impl KilnApp {
         }
     }
     pub(crate) fn open_packages(&mut self) {
+        self.open_catalog(Catalog::Boards);
+    }
+
+    pub(crate) fn open_libraries(&mut self) {
+        self.open_catalog(Catalog::Libraries);
+    }
+
+    fn open_catalog(&mut self, catalog: Catalog) {
         self.packages.open = true;
         self.dialog_focus = true;
-        if self.packages.output.is_empty() {
+        if self.packages.running {
+            return;
+        }
+        if self.packages.catalog != catalog || self.packages.shown.is_none() {
+            self.packages.catalog = catalog;
+            self.packages.shown = None;
+            self.packages.query.clear();
+            self.packages.output.clear();
             self.run_package_command(Operation::List, String::new());
         }
     }
@@ -86,18 +127,29 @@ impl KilnApp {
     /// Search for the library that provides a missing header.
     pub(crate) fn find_library(&mut self, name: &str) {
         self.packages.open = true;
+        if self.packages.running {
+            return;
+        }
         self.packages.catalog = Catalog::Libraries;
         self.packages.query = name.to_owned();
         self.run_package_command(Operation::Search, name.to_owned());
     }
 
     pub(crate) fn show_packages(&mut self, ui: &mut Ui) {
+        if self.packages.shown.is_none() {
+            self.run_package_command(Operation::List, String::new());
+        }
         let window = ui.ctx().content_rect().height();
+        let title = if self.packages.catalog == Catalog::Libraries {
+            "Library Manager"
+        } else {
+            "Boards Manager"
+        };
         let closed = dialog(
             ui,
             "packages",
-            "Boards and libraries",
-            680.0,
+            title,
+            704.0,
             self,
             |ui, app| {
                 let idle = !app.packages.running && !app.busy && !app.agent_busy;
@@ -137,16 +189,17 @@ impl KilnApp {
 
     fn package_controls(&mut self, ui: &mut Ui) {
         let mut run = None;
+        ui.spacing_mut().item_spacing.x = SPACE_SM;
+        let catalogs = [
+            (Catalog::Boards, "Boards"),
+            (Catalog::Libraries, "Libraries"),
+        ];
+        if segmented(ui, &catalogs, &mut self.packages.catalog) {
+            self.packages.query.clear();
+            run = Some(Operation::List);
+        }
+        ui.add_space(SPACE_SM);
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = SPACE_SM;
-            let catalogs = [
-                (Catalog::Boards, "Boards"),
-                (Catalog::Libraries, "Libraries"),
-            ];
-            if segmented(ui, &catalogs, &mut self.packages.catalog) {
-                self.packages.query.clear();
-                run = Some(Operation::List);
-            }
             let hint = match self.packages.catalog {
                 Catalog::Boards => "Search boards, for example esp32",
                 Catalog::Libraries => "Search libraries, for example Servo",
@@ -165,6 +218,17 @@ impl KilnApp {
                 run = Some(Operation::List);
             }
         });
+        if self.packages.catalog == Catalog::Libraries && self.packages.query.is_empty() {
+            ui.add_space(SPACE_SM);
+            ui.horizontal_wrapped(|ui| {
+                for library in ["ArduinoJson", "Adafruit NeoPixel", "Servo"] {
+                    if text_button(ui, library, ButtonKind::Quiet, true).clicked() {
+                        self.packages.query = library.into();
+                        run = Some(Operation::Search);
+                    }
+                }
+            });
+        }
         if let Some(operation) = run {
             let query = self.packages.query.trim().to_owned();
             self.run_package_command(operation, query);
@@ -173,6 +237,13 @@ impl KilnApp {
 
     fn package_results(&mut self, ui: &mut Ui, idle: bool) {
         let colors = app_palette(ui);
+        if self.packages.shown.is_none() {
+            hint(
+                ui,
+                "Waiting for the Arduino toolchain or the current task to finish.",
+            );
+            return;
+        }
         let state = &mut self.packages;
         if state.running {
             ui.horizontal(|ui| {
@@ -246,7 +317,7 @@ impl KilnApp {
         } else {
             ("Install", Operation::Install)
         };
-        let height = 34.0;
+        let height = 48.0;
         let list = ScrollArea::vertical()
             .id_salt("package-list")
             .auto_shrink([false, false]);
@@ -254,26 +325,26 @@ impl KilnApp {
             for entry in &entries[range] {
                 ui.horizontal(|ui| {
                     ui.set_height(height);
-                    let width = ui.available_width() - 94.0;
+                    let width = (ui.available_width() - 110.0).max(0.0);
                     let (rect, _) =
                         ui.allocate_exact_size(vec2(width, height), egui::Sense::hover());
-                    let name = text_at(
+                    text_at(
                         ui.painter(),
-                        rect.left_center(),
+                        pos2(rect.left() + SPACE_SM, rect.center().y - 8.0),
                         Align2::LEFT_CENTER,
                         &entry.id,
                         FontId::proportional(TEXT_BODY),
                         colors.text,
-                        width,
+                        width - SPACE_SM,
                     );
                     text_at(
                         ui.painter(),
-                        pos2(name.right() + SPACE_MD, rect.center().y),
+                        pos2(rect.left() + SPACE_SM, rect.center().y + 10.0),
                         Align2::LEFT_CENTER,
                         &entry.detail,
                         FontId::proportional(TEXT_SMALL),
                         colors.muted,
-                        rect.right() - name.right() - SPACE_MD,
+                        width - SPACE_SM,
                     );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.add_space(10.0);
@@ -319,7 +390,7 @@ impl KilnApp {
     }
 
     fn run_package_command(&mut self, operation: Operation, query: String) {
-        if self.packages.running || self.busy || self.agent_busy {
+        if self.packages.running || self.busy || self.agent_busy || self.setup.is_preparing() {
             return;
         }
         let esp_install = catalog_is_esp_install(self.packages.catalog, operation, &query);
@@ -350,6 +421,10 @@ impl KilnApp {
         self.handle.spawn(async move {
             let result = if operation == Operation::Install && catalog == Catalog::Boards {
                 backend.install_core_job(&query, job.clone()).await
+            } else if catalog == Catalog::Libraries
+                && matches!(operation, Operation::List | Operation::Search)
+            {
+                backend.library_catalog(operation, &query).await
             } else {
                 backend.packages(catalog, operation, &query).await
             }
@@ -416,6 +491,37 @@ fn entries(catalog: Catalog, output: &str) -> Vec<Entry> {
             })
             .collect(),
         Catalog::Libraries => {
+            if let Ok(json) = serde_json::from_str::<serde_json::Value>(output) {
+                let installed = json
+                    .get("installed_libraries")
+                    .and_then(|value| value.as_array());
+                let found =
+                    installed.or_else(|| json.get("libraries").and_then(|value| value.as_array()));
+                return found
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|row| {
+                        let details = if installed.is_some() {
+                            &row["library"]
+                        } else {
+                            &row["latest"]
+                        };
+                        let id = if installed.is_some() {
+                            &details["name"]
+                        } else {
+                            &row["name"]
+                        };
+                        let id = id.as_str()?.to_owned();
+                        let detail = [details["version"].as_str(), details["sentence"].as_str()]
+                            .into_iter()
+                            .flatten()
+                            .filter(|text| !text.is_empty())
+                            .collect::<Vec<_>>()
+                            .join(" · ");
+                        Some(Entry { id, detail })
+                    })
+                    .collect();
+            }
             // Search prints blocks that start with `Name: "Servo"`.
             let mut found: Vec<Entry> = Vec::new();
             for line in output.lines() {

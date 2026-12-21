@@ -5,7 +5,7 @@
 1. On the welcome screen, open **ESP32Info**. Kiln creates a personal copy and opens **Boards**. For an existing Arduino sketch, open **Boards** and change **All boards** to **All ESP32**.
 2. Pick your chip in the dropdown, or search for the board name. For example, try `XIAO ESP32-S3`. Choose the exact board revision. The generic ESP32 Dev Module is an initial choice for classic ESP32 hardware only.
 3. Select **Install support · esp32:esp32** if offered. This fetches the stable Espressif index and installs the compiler, Arduino core and chip libraries. Allow several gigabytes of disk space and keep the network connected. The installation is shared across Espressif boards. You can close the package window while it runs.
-4. Once the board is ready, click **Load board options**. Start with the defaults. Change flash size, partition scheme, PSRAM, CPU speed, upload speed and USB options only as appropriate for your board. Available choices come from the installed core. **Reset board options** clears overrides.
+4. Once the board is ready, open **Board → Board options…**. Change flash size, partition scheme, PSRAM, CPU speed, upload speed and USB options as appropriate for your board. Available choices come from the installed core. **Restore board defaults** clears overrides.
 5. Press **Verify**. Compilation needs no USB connection. Use **Build & pin versions** to record the core and library versions for a shared project.
 
 ## Read your board's details
@@ -25,7 +25,7 @@ The catalog works offline. The first installation needs internet access. Existin
 | Symptom | Next step |
 | --- | --- |
 | A model is listed but unavailable | Select the board and install support. An older installed core may need updating. |
-| Verify reports an unknown option | Reset board options and reload the menus for the installed core. |
+| Verify reports an unknown option | Choose **Restore board defaults** and select the options offered by the installed core. |
 | A sketch references an undefined LED or A0 | Try ESP32Info. Check the exact board's schematic before adapting examples. |
 | The port changes after upload | Select the new port, then reopen Serial. Check the board's USB mode and CDC settings if offered. |
 | No serial text | Check 115200 baud and the correct USB connector. Close other programs using that port. |

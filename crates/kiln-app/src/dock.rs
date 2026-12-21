@@ -41,7 +41,7 @@ impl KilnApp {
                     ui.spacing_mut().item_spacing.x = 0.0;
                     self.dock_tabs(ui);
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.spacing_mut().item_spacing.x = 4.0;
+                        ui.spacing_mut().item_spacing.x = SPACE_SM;
                         if icon_button(ui, Icon::Close, false, "Hide panel  (Ctrl+J)").clicked() {
                             self.console_open = false;
                             self.persist_preferences();
@@ -205,7 +205,7 @@ impl KilnApp {
         };
         let connect = text_button(ui, label, ButtonKind::Secondary, ready);
         let connect = if self.selected_port.is_empty() {
-            connect.on_hover_text("Choose a port in the header first")
+            connect.on_disabled_hover_text("Choose a port in the header first")
         } else {
             connect
         };

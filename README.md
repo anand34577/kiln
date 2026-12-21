@@ -5,7 +5,7 @@
 <p align="center">
   <a href="https://github.com/anand34577/kiln/actions/workflows/ci.yml"><img src="https://github.com/anand34577/kiln/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <img src="https://img.shields.io/badge/licence-GPL--3.0-blue" alt="Licence: GPL-3.0">
-  <img src="https://img.shields.io/badge/version-0.5.0-informational" alt="Version 0.5.0">
+  <img src="https://img.shields.io/badge/version-0.6.0-informational" alt="Version 0.6.0">
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey" alt="Windows, Linux and macOS">
 </p>
 
@@ -54,9 +54,9 @@ Take the files from [Releases](https://github.com/anand34577/kiln/releases).
 
 | Platform | File |
 | --- | --- |
-| Windows 10/11, 64-bit | `kiln-0.5.0-windows-x86_64-setup.exe` (installer) or `kiln-0.5.0-windows-x86_64.zip` (portable) |
-| Linux x86-64 | `kiln-0.5.0-linux-x86_64.tar.gz` |
-| macOS (Apple silicon) | `kiln-0.5.0-macos-aarch64.tar.gz` |
+| Windows 10/11, 64-bit | `kiln-0.6.0-windows-x86_64-setup.exe` (installer) or `kiln-0.6.0-windows-x86_64.zip` (portable) |
+| Linux x86-64 | `kiln-0.6.0-linux-x86_64.tar.gz` |
+| macOS (Apple silicon) | `kiln-0.6.0-macos-aarch64.tar.gz` |
 
 The installer needs no administrator rights and can add a desktop shortcut and a `PATH`
 entry; both are optional. Uninstalling keeps your settings and projects. The portable ZIP
@@ -94,17 +94,21 @@ cargo run -p kiln-app -- --help
 Open **Boards** in the left rail. Kiln lists boards it knows about, installed ones first.
 
 - Uno, Nano, Mega and the rest of the AVR family are ready to build offline.
-- Nano and some others have options, such as the processor: choose **Load board options**.
+- Nano and some others have options such as the processor. Open **Board → Board options…**.
 - ESP32, ESP8266, RP2040 and the SAMD/SAM boards show as **needs download**. Choose
   **Install support** and Kiln fetches the core with the Arduino CLI; that first install
   needs a network connection.
+
+Open **Board reference…** for exact Uno R3, classic Nano and ESP32-DevKitC V4 header diagrams,
+pin search and SVG export. It is independent of the selected build target; see
+[Boards and cores](docs/wiki/Boards-and-Cores.md#board-reference).
 
 **Build & pin versions** writes a `sketch.yaml` naming the core, board options and library
 versions, so a second machine builds the same thing.
 
 ## Libraries and examples
 
-Open the **Packages** icon to search installed libraries or the package index, and to install
+Open **Libraries** in the left rail to search the Arduino registry, see installed versions, and install
 a library by name. On the start screen, **Library examples…** lists the examples that came
 with your installed libraries, and opening one creates your own copy.
 
@@ -117,7 +121,22 @@ Start with **ESP32Info** to read chip and memory details without wiring an LED.
 Choose **All ESP32** or a specific chip in **Boards**, then select the exact model.
 **Install support** downloads the Espressif tools once for the whole family.
 The built-in catalog covers all 423 selectable definitions in Arduino-ESP32 4.0.0.
-Use **Load board options** for flash, partitions, PSRAM and USB settings where available.
+Open **Board → Board options…** to see the menus provided by the installed core for the
+selected board, such as flash, partitions, PSRAM and USB settings. For an offline deployment,
+the [ESP32 portable build](docs/releasing.md#build-an-offline-esp32-package) includes the
+complete ESP32 SDK.
+
+Kiln builds Arduino C++ projects for Raspberry Pi Pico, Pico W, Pico 2 and Pico 2 W.
+The Boards sidebar links to the matching MicroPython firmware and BOOTSEL instructions.
+To transfer or run MicroPython scripts, use [mpremote](https://docs.micropython.org/en/latest/reference/mpremote.html).
+
+In a project, **Ctrl+P** opens a file by name. **Outline** (**Ctrl+Shift+O**) lists functions,
+types and variables in the current file or project. **Structure** below Explorer keeps the
+current file's hierarchy in view, including class members and namespace contents. Click a
+symbol to jump to its line.
+
+**Preferences → Appearance** includes workbench and independent editor themes. Graphite and
+Midnight are dark, Paper and Linen are light, and High contrast is also available.
 
 [ESP32 walkthrough and compatibility](docs/wiki/ESP32.md)
 
@@ -154,7 +173,8 @@ or symbol names. Open **Memory** for a breakdown of the current build.
 
 Kiln can answer questions about the project and make changes with your approval.
 
-1. Choose **AI providers and keys** in the command palette (Ctrl+K) and add a provider.
+1. Open **Preferences → AI assistant** and add a provider. The **AI assistant** button in the
+   title bar opens the panel after setup.
    Any OpenAI-compatible endpoint works, including a local one, or Anthropic.
 2. Keys live in the system keychain or in environment variables, never in the provider file.
 3. **Ask** reads, **Edit** proposes diffs you accept or discard hunk by hunk, and **Agent**

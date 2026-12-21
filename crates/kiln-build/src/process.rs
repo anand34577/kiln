@@ -49,6 +49,23 @@ impl CommandSpec {
                     );
                 }
                 env.insert("ARDUINO_UPDATER_ENABLE_NOTIFICATION".into(), "false".into());
+                #[cfg(unix)]
+                {
+                    let runtime = root.join("data/kiln-python");
+                    let bin = runtime.join("bin");
+                    if bin.join("python3").is_file() {
+                        let path =
+                            std::env::var_os("PATH").unwrap_or_else(|| "/usr/bin:/bin".into());
+                        let entries = std::iter::once(bin).chain(std::env::split_paths(&path));
+                        if let Ok(path) = std::env::join_paths(entries) {
+                            env.insert("PATH".into(), path.to_string_lossy().into_owned());
+                            env.insert("PYTHONHOME".into(), runtime.to_string_lossy().into_owned());
+                            env.insert("PYTHONPATH".into(), String::new());
+                            env.insert("PYTHONNOUSERSITE".into(), "1".into());
+                            env.insert("PYTHONDONTWRITEBYTECODE".into(), "1".into());
+                        }
+                    }
+                }
             }
         }
         Self {
