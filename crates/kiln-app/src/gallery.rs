@@ -1205,6 +1205,30 @@ async fn a_plugin_runs_only_after_it_was_allowed() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "fetches the pinned sample from GitHub"]
+async fn catalog_install_and_allow_work_in_a_temporary_profile() {
+    use egui_kittest::kittest::Queryable;
+
+    let directory = tempfile::tempdir().unwrap();
+    let mut app = window(
+        &shot("bench-plugin-catalog", |app| app.open_plugins()),
+        directory.path(),
+        false,
+    );
+    app.get_by_label("Install").click();
+    settle_until(&mut app, |app| app.query_by_label("Allow").is_some());
+    settle(&mut app, 300);
+    assert!(app.state().0.plugin_commands().is_empty());
+    app.get_by_label("Allow").click();
+    app.run_steps(3);
+    assert!(app.state().0.settings.allowed_plugins.contains_key("tidy"));
+    assert_eq!(app.state().0.plugin_commands().len(), 2);
+    app.get_by_label("Done").click();
+    app.run_steps(3);
+    assert_eq!(app.state().0.plugin_commands().len(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn board_reference_fits_the_minimum_window_and_selects_a_pin() {
     use crate::board_reference::Model;
     use egui_kittest::kittest::Queryable;
