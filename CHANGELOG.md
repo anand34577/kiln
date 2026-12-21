@@ -4,6 +4,30 @@ All notable changes to Kiln are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] - 2026-12-21
+
+### Added
+
+- Build for the ESP32 family on Windows, Linux and macOS. The catalog carries all 423 selectable
+  definitions in Arduino-ESP32 4.0.0, an **All ESP32** family sits beside the chip families, and
+  the board menu shows the exact model with its options.
+- Install the ESP32 core from the app, with progress, Cancel and a retry when it fails.
+- **ESP32Info** starter: reads the chip, revision, flash size and free heap and prints them every
+  two seconds at 115200 baud, so a board can prove itself without wiring anything.
+- Load and reset board options from the board panel.
+- Debugging finds Xtensa and RISC-V GDB, and explains what an ESP32 needs for hardware debugging
+  instead of offering `avr-gdb` arguments.
+- Agents page `board_catalog` with `next_offset` and read each board's chip, and read
+  `board_options` for the menu values.
+
+### Fixed
+
+- ESP32 sketches compile on Windows when the Arduino data folder or the project folder contains
+  a space. The core ran its prelink script through `cmd /c`, which stopped at the first space,
+  and Kiln now passes the property that keeps the path in one piece, on the normal and the
+  pinned compile path alike.
+- The pin map no longer gives a derivative ESP32 board the classic Dev Module's pins.
+
 ## [0.4.0] - 2026-12-20
 
 ### Added

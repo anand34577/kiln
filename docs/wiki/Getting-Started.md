@@ -9,7 +9,7 @@ only the first section is new.
 **Windows 10 or 11**
 
 1. Open [Releases](https://github.com/anand34577/kiln/releases) and download
-   `kiln-0.4.0-windows-x86_64-setup.exe`.
+   `kiln-0.5.0-windows-x86_64-setup.exe`.
 2. The installer is unsigned. Check the source and checksum before running it.
 3. The installer asks where to put the program and whether to add a desktop shortcut and a
    `PATH` entry. Both are optional. It does not need administrator rights.
