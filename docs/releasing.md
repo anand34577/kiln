@@ -61,12 +61,12 @@ the workflow files. Branch pushes and pull requests run CI. A `v*` tag runs the 
 workflow and must match the `kiln-app` version exactly.
 
 ```sh
-git tag -a v0.4.0 -m "Kiln 0.4.0"
-git push origin v0.4.0
+git tag -a v0.5.0 -m "Kiln 0.5.0"
+git push origin v0.5.0
 ```
 
 **Pushing the tag publishes automatically after verification.** There is no manual publish step.
-Versions with a suffix like `v0.4.0-rc.1` publish as prereleases without replacing the latest
+Versions with a suffix like `v0.5.0-rc.1` publish as prereleases without replacing the latest
 stable download. Keep published tags immutable: for a fix, raise the version and tag again.
 
 The packages go onto a draft release rather than into the workflow's artifact storage. Release

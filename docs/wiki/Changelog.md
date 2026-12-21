@@ -4,6 +4,19 @@ What changed in each release, written for the person using the program rather th
 who wrote it. The repository's [CHANGELOG.md](https://github.com/anand34577/kiln/blob/main/CHANGELOG.md)
 has the same list with more detail.
 
+## 0.5.0, December 2026
+
+**Arduino ESP32 support.** Every selectable board in Arduino-ESP32 4.0.0, all 423 of them,
+appears in Boards, with an **All ESP32** family beside the chip families and the exact model
+with its menu options. Install the core from inside Kiln, with progress, Cancel and a retry.
+The new **ESP32Info** starter prints the chip, revision, flash size and free heap every two
+seconds at 115200 baud, so a board can prove itself without wiring anything.
+
+**ESP32 sketches build on Windows again.** The core ran its prelink script through `cmd /c`,
+which stopped at the first space in the path, so a data folder such as
+`C:\Users\Ada Lovelace\ArduinoData` failed the build. Kiln now passes the property that keeps
+the path in one piece.
+
 ## 0.4.0
 
 Filter History by board and copy measurements into a spreadsheet. Search the user
