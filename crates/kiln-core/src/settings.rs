@@ -15,7 +15,29 @@ pub enum Theme {
     #[default]
     Dark,
     Light,
+    Midnight,
+    Linen,
     HighContrast,
+}
+
+impl Theme {
+    pub const ALL: [Self; 5] = [
+        Self::Dark,
+        Self::Midnight,
+        Self::Light,
+        Self::Linen,
+        Self::HighContrast,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Dark => "Graphite",
+            Self::Midnight => "Midnight",
+            Self::Light => "Paper",
+            Self::Linen => "Linen",
+            Self::HighContrast => "High contrast",
+        }
+    }
 }
 
 /// How tightly the workbench packs rows and controls.
@@ -90,6 +112,7 @@ pub struct Settings {
     pub baud_rate: u32,
     pub line_ending: LineEnding,
     pub theme: Theme,
+    pub editor_theme: Option<Theme>,
     pub density: Density,
     pub editor_font_size: f32,
     /// Shell used by the integrated terminal. Empty means "pick the platform
@@ -100,17 +123,20 @@ pub struct Settings {
     pub warning_level: String,
     pub additional_board_urls: Vec<String>,
     pub sidebar_open: bool,
+    pub structure_open: bool,
     pub assistant_open: bool,
+    pub ai_provider: String,
     pub console_open: bool,
     /// Restored window size in points, and whether it was maximised.
     pub window_size: Option<[f32; 2]>,
     pub window_maximized: bool,
     pub recent_projects: Vec<PathBuf>,
-    /// Where new releases are announced. Empty means: never ask.
+    /// An optional release feed override. Empty uses the official GitHub releases.
     pub update_feed: String,
     pub check_for_updates: bool,
     /// Plugins that may run, by the digest of the version that was allowed.
     pub allowed_plugins: BTreeMap<String, String>,
+    pub plugin_catalog_url: String,
 }
 
 impl Default for Settings {
@@ -130,6 +156,7 @@ impl Default for Settings {
             baud_rate: 115_200,
             line_ending: LineEnding::Newline,
             theme: Theme::Dark,
+            editor_theme: None,
             density: Density::Comfortable,
             editor_font_size: 14.0,
             terminal_shell: String::new(),
@@ -138,14 +165,17 @@ impl Default for Settings {
             warning_level: "default".to_string(),
             additional_board_urls: Vec::new(),
             sidebar_open: true,
+            structure_open: true,
             assistant_open: false,
+            ai_provider: String::new(),
             console_open: false,
             window_size: None,
             window_maximized: false,
             recent_projects: Vec::new(),
             update_feed: String::new(),
-            check_for_updates: false,
+            check_for_updates: true,
             allowed_plugins: BTreeMap::new(),
+            plugin_catalog_url: String::new(),
         }
     }
 }
@@ -211,12 +241,14 @@ mod tests {
         let settings = Settings {
             board: "esp32:esp32:esp32s3".into(),
             editor_font_size: 16.0,
+            check_for_updates: false,
             ..Settings::default()
         };
         store.save(&settings).unwrap();
         assert_eq!(store.load().unwrap().board, settings.board);
         assert_eq!(store.load().unwrap().editor_font_size, 16.0);
         assert!(!store.load().unwrap().platformio_allow_package_installs);
+        assert!(!store.load().unwrap().check_for_updates);
         assert!(store.load().unwrap().terminal_shell.is_empty());
     }
 
@@ -232,6 +264,7 @@ mod tests {
         .unwrap();
         let settings = SettingsStore::new(path).load().unwrap();
         assert_eq!(settings.board, "arduino:avr:uno");
+        assert!(settings.check_for_updates);
         assert!(settings.terminal_shell.is_empty());
     }
 }

@@ -21,6 +21,24 @@ const PATH: &str = ".kiln/stamp.json";
 /// answer for the plain verify.
 const DEBUG_PATH: &str = ".kiln/debug-stamp.json";
 
+/// Arduino CLI's incremental objects belong to an exact board and CLI.
+pub(crate) fn arduino_cache(root: &Path, target: &Target, cli: &Path) -> PathBuf {
+    let mut hasher = DefaultHasher::new();
+    target.fqbn.hash(&mut hasher);
+    cli.hash(&mut hasher);
+    root.join(".kiln")
+        .join("arduino")
+        .join(format!("{:016x}", hasher.finish()))
+}
+
+fn modified(meta: &fs::Metadata) -> u64 {
+    meta.modified()
+        .ok()
+        .and_then(|at| at.duration_since(SystemTime::UNIX_EPOCH).ok())
+        .and_then(|duration| u64::try_from(duration.as_nanos()).ok())
+        .unwrap_or(0)
+}
+
 /// Folders that hold what a build makes, not what it reads.
 fn skipped(name: &str) -> bool {
     name.starts_with('.') || matches!(name, "target" | "node_modules" | "build" | "dist")
@@ -72,13 +90,11 @@ fn walk(root: &Path, under: &Path, into: &mut Vec<(String, u64, u64)>) {
             walk(root, &relative, into);
             continue;
         }
-        let time = meta
-            .modified()
-            .ok()
-            .and_then(|at| at.duration_since(SystemTime::UNIX_EPOCH).ok())
-            .map(|since| since.as_secs())
-            .unwrap_or(0);
-        into.push((relative.to_string_lossy().into_owned(), meta.len(), time));
+        into.push((
+            relative.to_string_lossy().into_owned(),
+            meta.len(),
+            modified(&meta),
+        ));
     }
 }
 
@@ -184,13 +200,7 @@ fn unchanged(item: &Artifact) -> bool {
     let Ok(meta) = fs::metadata(&item.path) else {
         return false;
     };
-    let time = meta
-        .modified()
-        .ok()
-        .and_then(|at| at.duration_since(SystemTime::UNIX_EPOCH).ok())
-        .map(|since| since.as_secs())
-        .unwrap_or(0);
-    meta.is_file() && meta.len() == item.size && time == item.time
+    meta.is_file() && meta.len() == item.size && modified(&meta) == item.time
 }
 
 /// Remember a build that succeeded.
@@ -228,16 +238,10 @@ fn write_in(
         .iter()
         .filter_map(|path| {
             let meta = fs::metadata(path).ok()?;
-            let time = meta
-                .modified()
-                .ok()
-                .and_then(|at| at.duration_since(SystemTime::UNIX_EPOCH).ok())
-                .map(|since| since.as_secs())
-                .unwrap_or(0);
             Some(Artifact {
                 path: path.clone(),
                 size: meta.len(),
-                time,
+                time: modified(&meta),
             })
         })
         .collect();

@@ -222,7 +222,12 @@ fn copy_tree(
             copy_tree(&p, &dst, done, total, progress)?;
         } else if kind.is_symlink() {
             #[cfg(unix)]
-            std::os::unix::fs::symlink(fs::read_link(&p)?, &dst)?;
+            {
+                let target = fs::read_link(&p)?;
+                if fs::read_link(&dst).ok().as_ref() != Some(&target) {
+                    std::os::unix::fs::symlink(target, &dst)?;
+                }
+            }
             #[cfg(not(unix))]
             return Err(io::Error::other("Unexpected starter link"));
         } else {
@@ -240,15 +245,19 @@ pub fn adopt(cli: &mut PathBuf) {
     let Some((bundled, _)) = active() else {
         return;
     };
-    if cli == Path::new("arduino-cli")
-        || (!cli.exists()
-            && cli
-                .parent()
-                .and_then(Path::file_name)
-                .is_some_and(|name| name == "starter"))
-    {
+    if uses_bundled_cli(cli, bundled) {
         *cli = bundled.clone();
     }
+}
+
+fn uses_bundled_cli(cli: &Path, bundled: &Path) -> bool {
+    cli == Path::new("arduino-cli")
+        || cli.parent().is_some_and(|root| {
+            root.file_name().is_some_and(|name| name == "starter")
+                && (!cli.exists()
+                    || (cli.file_name() == bundled.file_name()
+                        && root.join("manifest.json").is_file()))
+        })
 }
 
 #[cfg(test)]
@@ -268,6 +277,20 @@ mod tests {
 
     fn seed_quiet(root: &Path, parent: &Path) -> io::Result<PathBuf> {
         seed(root, parent, &mut |_, _| {})
+    }
+
+    #[test]
+    fn an_existing_older_bundle_yields_to_the_current_one() {
+        let folder = tempfile::tempdir().unwrap();
+        let starter = folder.path().join("starter");
+        fs::create_dir(&starter).unwrap();
+        let name = format!("arduino-cli{}", std::env::consts::EXE_SUFFIX);
+        let old_cli = starter.join(&name);
+        fs::write(&old_cli, "").unwrap();
+        fs::write(starter.join("manifest.json"), "{}").unwrap();
+        let current_cli = folder.path().join("current/starter").join(&name);
+        assert!(uses_bundled_cli(&old_cli, &current_cli));
+        assert!(!uses_bundled_cli(&folder.path().join(name), &current_cli));
     }
 
     #[test]

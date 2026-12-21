@@ -323,16 +323,11 @@ impl KilnApp {
                 .tools
                 .first()
                 .is_some_and(|(_, _, found)| found.is_some());
-            if arduino
-                && text_button(
-                    ui,
-                    "Install boards and libraries",
-                    ButtonKind::Secondary,
-                    true,
-                )
-                .clicked()
-            {
+            if arduino && text_button(ui, "Boards Manager", ButtonKind::Secondary, true).clicked() {
                 self.open_packages();
+            }
+            if arduino && text_button(ui, "Libraries", ButtonKind::Secondary, true).clicked() {
+                self.open_libraries();
             }
         });
     }

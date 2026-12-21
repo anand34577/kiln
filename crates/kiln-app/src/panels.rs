@@ -159,6 +159,7 @@ impl KilnApp {
         };
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 18.0;
+            self.update_notice(ui);
             if self.setup.is_preparing() {
                 figure(
                     ui,

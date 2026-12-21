@@ -229,13 +229,13 @@ impl KilnApp {
                 return;
             }
         };
+        self.show_activity(Activity::Debug);
         if target
             .fqbn
             .as_deref()
             .is_some_and(kiln_build::catalog::is_esp32)
             && self.debug.place != Place::Server
         {
-            self.show_activity(Activity::Debug);
             self.error = Some("ESP32 needs a hardware debug server. Choose Debug server and connect a compatible probe, or use Verify for a build check.".into());
             return;
         }
@@ -274,7 +274,6 @@ impl KilnApp {
         for refused in self.debug.stops.values_mut() {
             *refused = None;
         }
-        self.show_activity(Activity::Debug);
         let epoch = self.debug.epoch;
         let sender = self.message_tx.clone();
         self.handle.spawn(async move {
@@ -709,7 +708,7 @@ impl KilnApp {
         match self.debug.phase {
             Phase::Idle => self.debug_start(ui, &colors),
             Phase::Building => {
-                ui.add_space(SPACE_SM);
+                ui.add_space(SPACE_XS);
                 ui.horizontal(|ui| {
                     ui.spinner();
                     ui.label(
@@ -724,7 +723,7 @@ impl KilnApp {
                 }
             }
             Phase::Connecting => {
-                ui.add_space(SPACE_SM);
+                ui.add_space(SPACE_XS);
                 ui.horizontal(|ui| {
                     ui.spinner();
                     ui.label(
@@ -758,7 +757,7 @@ impl KilnApp {
 
     fn debug_start(&mut self, ui: &mut Ui, colors: &Palette) {
         Frame::new()
-            .inner_margin(Margin::symmetric(SPACE_SM as i8, 0))
+            .inner_margin(Margin::same(SPACE_SM as i8))
             .show(ui, |ui| {
                 let mut places = vec![
                     (Place::Simulator, "Simulator"),

@@ -7,12 +7,57 @@ number of instructions. A module that asks for anything from outside is refused.
 
 ## Using one
 
-1. Open the command palette (Ctrl+K) and choose **Plugins**.
-2. **Add from a folder** copies the plugin next to Kiln's settings. It is off.
-3. Read what its commands get to see, then choose **Allow**.
+1. Choose **Plugins** in the activity rail or command palette.
+2. Open **Discover** to see the starter catalog. To use a community catalog, paste its HTTPS
+   URL and choose **Load catalog**. **Install** fetches the two files for the selected plugin.
+   **Add from a folder** is also available for local plugins.
+3. In **Installed**, read what its commands get to see, then choose **Allow**.
 
 The permission belongs to that exact version. If a file of the plugin changes, Kiln asks again.
 An edit is shown as a diff and only applied when you say so; undo takes it back.
+
+Catalog installation never replaces an existing plugin folder. A failed download, validation or
+installation leaves the existing files and permissions unchanged. **Turn off** revokes permission
+without deleting files; **Remove** revokes it only after the files are removed. Adding a local
+folder is a separate operation and can replace an existing version; changed bytes need a new
+**Allow** decision before they can run.
+
+## Publishing a catalog
+
+Publish the two plugin files at versioned HTTPS URLs, then publish a JSON index with this
+shape. A GitHub Release or a static HTTPS site can host the files.
+
+```json
+{
+  "schema": 1,
+  "plugins": [
+    {
+      "id": "tidy",
+      "name": "Tidy",
+      "version": "1.0.0",
+      "publisher": "Kiln contributors",
+      "summary": "Trim trailing whitespace",
+      "source": "https://example.org/tidy",
+      "manifest": "https://example.org/tidy/v1.0.0/plugin.toml",
+      "module": "https://example.org/tidy/v1.0.0/plugin.wasm",
+      "digest": "replace with the computed SHA-256 hex digest"
+    }
+  ]
+}
+```
+
+Calculate the digest from the files exactly as uploaded. The input is the manifest's byte
+length as an unsigned 64-bit little-endian integer, followed by the manifest and WASM bytes.
+For example, from the plugin folder:
+
+```sh
+python -c "from pathlib import Path; import hashlib; m = Path('plugin.toml').read_bytes(); w = Path('plugin.wasm').read_bytes(); print(hashlib.sha256(len(m).to_bytes(8, 'little') + m + w).hexdigest())"
+```
+
+Distribute the catalog URL so users can load it in **Discover**. Kiln checks the package
+digest, manifest ID and version before installation. Each freshly downloaded plugin starts
+disabled. The catalog's publisher field describes who listed the plugin, so provide a source
+link that readers can review. To try a different catalog, load its URL in **Discover**.
 
 ## Writing one
 

@@ -149,8 +149,50 @@ pub(crate) fn metrics(density: Density) -> Metrics {
     }
 }
 
+/// A color token written as an RGB hex triplet.
+fn rgb(value: u32) -> Color32 {
+    Color32::from_rgb((value >> 16) as u8, (value >> 8) as u8, value as u8)
+}
+
 pub(crate) fn palette(theme: Theme) -> Palette {
     match theme {
+        Theme::Midnight => Palette {
+            background: rgb(0x111829),
+            surface: rgb(0x172137),
+            canvas: rgb(0x0d1423),
+            sunken: rgb(0x101a2a),
+            overlay: rgb(0x202e46),
+            surface_hover: rgb(0x243450),
+            surface_active: rgb(0x304667),
+            border: rgb(0x293a55),
+            border_strong: rgb(0x4c6080),
+            text: rgb(0xe1edff),
+            text_secondary: rgb(0xb7c8e2),
+            muted: rgb(0x95a9c8),
+            accent: rgb(0x87b8ff),
+            accent_hover: rgb(0xa5ccff),
+            accent_soft: rgb(0x253d60),
+            on_accent: rgb(0x101a2a),
+            ..palette(Theme::Dark)
+        },
+        Theme::Linen => Palette {
+            background: rgb(0xece7dc),
+            surface: rgb(0xf6f1e6),
+            canvas: rgb(0xfffcf2),
+            sunken: rgb(0xfffcf2),
+            overlay: rgb(0xfffdf7),
+            surface_hover: rgb(0xede4d5),
+            surface_active: rgb(0xe3d7c4),
+            border: rgb(0xd8cebe),
+            border_strong: rgb(0xb4a592),
+            text: rgb(0x28241c),
+            text_secondary: rgb(0x514737),
+            muted: rgb(0x675b48),
+            accent: rgb(0x6d4619),
+            accent_hover: rgb(0x5f3810),
+            accent_soft: rgb(0xf2e2c8),
+            ..palette(Theme::Light)
+        },
         Theme::Dark => Palette {
             background: Color32::from_rgb(0x19, 0x1b, 0x1f),
             surface: Color32::from_rgb(0x1e, 0x20, 0x25),
@@ -225,6 +267,28 @@ pub(crate) fn palette(theme: Theme) -> Palette {
 
 pub(crate) fn syntax_colors(theme: Theme) -> SyntaxColors {
     match theme {
+        Theme::Midnight => SyntaxColors {
+            text: rgb(0xd6e4fc),
+            comment: rgb(0x91a3c2),
+            keyword: rgb(0xb7a8ff),
+            type_name: rgb(0x80d7e7),
+            string: rgb(0xa8d498),
+            number: rgb(0xffb28f),
+            function: rgb(0x98c5ff),
+            preprocessor: rgb(0xe5a9e3),
+            punctuation: rgb(0xa2b5cf),
+        },
+        Theme::Linen => SyntaxColors {
+            text: rgb(0x32281c),
+            comment: rgb(0x726657),
+            keyword: rgb(0x684595),
+            type_name: rgb(0x145e57),
+            string: rgb(0x515f1f),
+            number: rgb(0x8d411c),
+            function: rgb(0x255872),
+            preprocessor: rgb(0x8c3869),
+            punctuation: rgb(0x665b4b),
+        },
         Theme::Dark => SyntaxColors {
             text: Color32::from_rgb(0xc9, 0xcd, 0xd4),
             comment: Color32::from_rgb(0x7d, 0x84, 0x90),

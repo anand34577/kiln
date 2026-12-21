@@ -20,7 +20,7 @@ Find the sentence you are looking at in the first column, and do what the second
 | "Platform 'arduino:avr' not found" | The bundled toolchain is not in use and the system `arduino-cli` has no core. Open **Preferences > Tools** and check which CLI Kiln found; if the bundled one is shown as failed, **Toolchains > Retry setup**. |
 | "Nothing has changed since the last build" | That is Verify answering from the record, not an error. Edit something, or press **Rebuild** (Ctrl+Shift+R). |
 | A build that should fail passes | Rebuild once. An unchanged project is answered from the last build; a library changed outside the project is invisible to that record. |
-| `fatal error: X.h: No such file or directory` | A library is missing. **Problems** names the library that usually provides that header; install it in **Packages**. |
+| `fatal error: X.h: No such file or directory` | A library is missing. **Problems** names the library that usually provides that header. Install it from **Libraries** in the sidebar. |
 | `undefined reference to ...` | A function is declared but its code was not compiled in. Usually a missing library, or a `.cpp` file that is not in the sketch folder. |
 | Compiles in the Arduino IDE, not here | Compare the board and the options in **Boards**. A Nano with the old bootloader, or an ESP32 with a different partition scheme, is a different build. |
 | It builds, then says the sketch is too big | Look at **Memory** and see what dominates. The core and the libraries are a fixed cost; `String`, `float` formatting and `Serial.print` of long strings are the usual suspects in your own code. |
@@ -33,7 +33,7 @@ Find the sentence you are looking at in the first column, and do what the second
 | The port list is empty | See [below](#the-port-list-is-empty). |
 | "Choose the port your board is on" | No port is selected in the header. Plug the board in and pick it. |
 | `avrdude: ser_open(): can't open device` or "port busy" | Another program holds the port: a serial monitor, the Arduino IDE, or a second copy of Kiln. Close it and press Upload again. |
-| `avrdude: stk500_recv(): programmer is not responding`, or "not in sync" | The classic clone-Nano bootloader mismatch. **Boards > Load board options** and choose **ATmega328P (Old Bootloader)**. Also try another USB cable: charge-only cables are common. |
+| `avrdude: stk500_recv(): programmer is not responding`, or "not in sync" | The classic clone-Nano bootloader mismatch. Open **Board → Board options…** and choose **ATmega328P (Old Bootloader)**. Also try another USB cable: charge-only cables are common. |
 | Upload works, sketch does not run | Press the board's reset button after the upload. On a board with a pin wired to the reset line, the program may be held in reset. |
 | Upload to an ESP32 fails at "connecting" | Hold the BOOT button while the upload starts, release when the dots begin. Some boards need that on every upload. |
 | It uploads to the wrong board | Check the port in the header; two boards on a hub can swap names. Unplug the other one. |
@@ -75,7 +75,7 @@ Work through these in order; each one is quick.
 
 | What you see | What it means, and what to do |
 | --- | --- |
-| "No provider configured" | Open the command palette (Ctrl+K), choose **AI providers and keys**, and add one. Any OpenAI-compatible endpoint works. |
+| "No provider configured" | Open **Preferences → AI assistant** and add a hosted or local model provider. |
 | "Unauthorized" from a provider | The key is wrong or has no credit. The key is in the system keychain; remove it and add it again. |
 | The assistant wants to upload something | That is the approval working. It always asks before uploading, deleting or installing. |
 | Diagnostics do not appear while typing | `clangd` is not installed or not found. **Preferences > Tools** shows the path; without it Kiln still explains build errors after a build. |

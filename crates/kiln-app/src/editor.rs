@@ -448,7 +448,8 @@ impl KilnApp {
         let Some(path) = self.active_file.clone() else {
             return;
         };
-        let colors = palette(self.settings.theme);
+        let theme = self.settings.editor_theme.unwrap_or(self.settings.theme);
+        let colors = palette(theme);
         let editor_id = ui.make_persistent_id((
             "kiln-code-editor",
             self.project.as_ref().map(|project| project.root()),
@@ -480,7 +481,12 @@ impl KilnApp {
         if let Some((start, end)) = self.find.selection.take() {
             target = Some(((start, end), true));
         }
-        if let Some((line, column)) = self.pending_jump.take() {
+        // A sidebar click is also a click outside the TextEdit. Let that
+        // event settle before the editor takes focus for the jump.
+        let clicked_elsewhere = ui.input(|input| input.pointer.any_click());
+        if self.pending_jump.is_some() && clicked_elsewhere {
+            ui.ctx().request_repaint();
+        } else if let Some((line, column)) = self.pending_jump.take() {
             if let Some(caret) = char_index(&text, line, column) {
                 target = Some(((caret, caret), true));
                 ui.memory_mut(|memory| memory.request_focus(editor_id));
@@ -572,8 +578,7 @@ impl KilnApp {
             Vec::new()
         };
         let language = Language::of(&path);
-        let syntax = syntax_colors(self.settings.theme);
-        let theme = self.settings.theme;
+        let syntax = syntax_colors(theme);
         let mut layouter = |ui: &Ui, buffer: &dyn egui::TextBuffer, _wrap_width: f32| {
             let job = cache.job(buffer.as_str(), &font, theme, language, syntax);
             ui.fonts_mut(|fonts| fonts.layout_job(job))
@@ -584,6 +589,9 @@ impl KilnApp {
             .id_salt(("editor-scroll", &path))
             .auto_shrink([false, false])
             .show(&mut child, |ui| {
+                ui.visuals_mut().selection.bg_fill = colors.accent_soft;
+                ui.visuals_mut().selection.stroke.color = colors.text;
+                ui.visuals_mut().text_cursor.stroke.color = colors.text;
                 let behind = ui.painter().add(Shape::Noop);
                 let output = TextEdit::multiline(&mut text)
                     .id(editor_id)
@@ -621,7 +629,7 @@ impl KilnApp {
                     shapes.push(Shape::rect_filled(
                         Rect::from_x_y_ranges(ui.clip_rect().x_range(), line.y_range()),
                         0.0,
-                        colors.text.gamma_multiply(0.035),
+                        colors.accent.gamma_multiply(0.09),
                     ));
                     let pair = crate::lines::brackets(&text, range.primary.index.0);
                     for at in pair.into_iter().flat_map(|(open, close)| [open, close]) {

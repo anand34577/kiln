@@ -30,7 +30,7 @@ press **Upload**.
 | Arduino AVR core 1.8.8, avr-gcc 7.3.0, avrdude 8.0 | yes | — |
 | Servo, Stepper, LiquidCrystal, SD, ArduinoJson, ArduinoMqttClient | yes | — |
 | The AVR core's own libraries (Wire, SPI, EEPROM, SoftwareSerial, HID) | yes | — |
-| ESP32, ESP8266, RP2040, SAMD, SAM, megaAVR, Renesas cores | no | **Install support** on the board, or Packages > Board cores |
+| ESP32, ESP8266, RP2040, SAMD, SAM, megaAVR, Renesas cores | no | **Install support** on the board, or **Boards Manager** |
 | PlatformIO and `pio` | no | Install Python and PlatformIO Core, then set the path in Preferences > Tools |
 | `clangd` for the language server | no | Install it and put it on `PATH`, or set its path |
 | `avr-gdb` for hardware-style debugging | no | Comes with PlatformIO's AVR toolchain; the built-in simulator needs nothing |

@@ -1,4 +1,9 @@
-use crate::{app::KilnApp, monitor::Monitor};
+use crate::{
+    app::KilnApp,
+    components::{combo, text_button, ButtonKind},
+    monitor::Monitor,
+    theme::{SPACE_SM, SPACE_XS},
+};
 use kiln_serial::{service::SerialEvent, SerialSession};
 use std::{fs::File, io::Write, sync::Arc};
 
@@ -30,12 +35,11 @@ pub fn log(file: &mut Option<File>, data: &[u8], error: &mut Option<String>) {
 }
 fn button(ui: &mut egui::Ui, file: &mut Option<File>, name: &str, error: &mut Option<String>) {
     if file.is_some() {
-        if ui.button(format!("Stop log {name}")).clicked() {
+        if text_button(ui, &format!("Stop log {name}"), ButtonKind::Secondary, true).clicked() {
             *file = None;
         }
-    } else if ui
-        .button(format!("Log {name}"))
-        .on_hover_text("Record incoming bytes to a new file")
+    } else if text_button(ui, &format!("Log {name}"), ButtonKind::Secondary, true)
+        .on_hover_text(format!("Record Board {name} to a new file"))
         .clicked()
     {
         if let Some(p) = rfd::FileDialog::new()
@@ -75,61 +79,64 @@ impl KilnApp {
         if b.baud == 0 {
             b.baud = 115200;
         }
-        ui.horizontal_wrapped(|ui| {
-            ui.add_enabled_ui(live || b.primary.is_some(), |ui| {
-                button(ui, &mut b.primary, "A", &mut self.error)
-            });
-            ui.separator();
-            ui.label("Board B");
-            if b.connected() {
-                ui.label(format!("{} · {}", b.port, b.baud));
-                if ui.button("Disconnect").clicked() {
-                    b.session = None;
-                    b.secondary = None;
-                } else {
-                    button(ui, &mut b.secondary, "B", &mut self.error);
-                }
-            } else {
-                egui::ComboBox::from_id_salt("second-port")
-                    .selected_text(if b.port.is_empty() { "Port" } else { &b.port })
-                    .show_ui(ui, |ui| {
-                        for p in &self.ports {
-                            if !p.name.eq_ignore_ascii_case(&self.selected_port) {
-                                ui.selectable_value(&mut b.port, p.name.clone(), &p.name);
+        egui::Frame::new()
+            .inner_margin(egui::Margin::symmetric(SPACE_SM as i8, SPACE_XS as i8))
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(SPACE_SM, SPACE_XS);
+                    ui.add_enabled_ui(live || b.primary.is_some(), |ui| {
+                        button(ui, &mut b.primary, "A", &mut self.error)
+                    });
+                    ui.separator();
+                    ui.label("Board B")
+                        .on_hover_text("Monitor a second serial port");
+                    if b.connected() {
+                        ui.label(format!("{} · {}", b.port, b.baud));
+                        if text_button(ui, "Disconnect", ButtonKind::Secondary, true).clicked() {
+                            b.session = None;
+                            b.secondary = None;
+                        } else {
+                            button(ui, &mut b.secondary, "B", &mut self.error);
+                        }
+                    } else {
+                        combo("second-port")
+                            .width(88.0)
+                            .selected_text(if b.port.is_empty() { "Port" } else { &b.port })
+                            .show_ui(ui, |ui| {
+                                for p in &self.ports {
+                                    if !p.name.eq_ignore_ascii_case(&self.selected_port) {
+                                        ui.selectable_value(&mut b.port, p.name.clone(), &p.name);
+                                    }
+                                }
+                            });
+                        ui.add(
+                            egui::DragValue::new(&mut b.baud)
+                                .range(1..=4_000_000)
+                                .suffix(" baud"),
+                        );
+                        let ready = !self.busy
+                            && !b.port.eq_ignore_ascii_case(&self.selected_port)
+                            && self.ports.iter().any(|port| port.name == b.port);
+                        if text_button(ui, "Connect", ButtonKind::Secondary, ready).clicked() {
+                            match SerialSession::open(b.port.clone(), b.baud) {
+                                Ok(s) => {
+                                    b.session = Some(s);
+                                    b.monitor.clear();
+                                    b.input.clear();
+                                }
+                                Err(e) => self.error = Some(e.to_string()),
                             }
                         }
-                    });
-                ui.add(
-                    egui::DragValue::new(&mut b.baud)
-                        .range(1..=4_000_000)
-                        .suffix(" baud"),
-                );
-                if ui
-                    .add_enabled(
-                        !self.busy
-                            && !b.port.is_empty()
-                            && !b.port.eq_ignore_ascii_case(&self.selected_port),
-                        egui::Button::new("Connect"),
-                    )
-                    .clicked()
-                {
-                    match SerialSession::open(b.port.clone(), b.baud) {
-                        Ok(s) => {
-                            b.session = Some(s);
-                            b.monitor.clear();
-                            b.input.clear();
-                        }
-                        Err(e) => self.error = Some(e.to_string()),
                     }
-                }
-            }
-        });
+                })
+            });
         if let Some(s) = &b.session {
             egui::Panel::right("board-b")
                 .resizable(true)
                 .default_size(ui.available_width() * 0.45)
+                .frame(egui::Frame::new().inner_margin(egui::Margin::same(SPACE_SM as i8)))
                 .show(ui, |ui| {
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.add(
                             egui::TextEdit::singleline(&mut b.input)
                                 .desired_width(120.)
@@ -146,6 +153,7 @@ impl KilnApp {
                             b.monitor.clear();
                         }
                     });
+                    ui.add_space(SPACE_SM);
                     let lines = b.monitor.shown();
                     let color = ui.visuals().text_color();
                     crate::dock::log_rows(ui, "board-b-lines", lines.len(), |i| {

@@ -3,7 +3,7 @@
 //! interface and only drawn here.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, Instant},
@@ -68,6 +68,7 @@ pub(crate) struct Insight {
     replaced: Vec<(PathBuf, String, String)>,
     outline_filter: String,
     whole_project: bool,
+    collapsed_symbols: HashSet<(String, usize)>,
     memory: Option<Result<MemoryMap, String>>,
     reading_memory: bool,
     ram: bool,
@@ -133,6 +134,7 @@ impl Default for Insight {
             replaced: Vec::new(),
             outline_filter: String::new(),
             whole_project: false,
+            collapsed_symbols: HashSet::new(),
             memory: None,
             reading_memory: false,
             ram: false,
@@ -588,7 +590,7 @@ impl KilnApp {
         let mut changed = false;
         let (mut replace_now, mut undo) = (false, false);
         Frame::new()
-            .inner_margin(Margin::symmetric(SPACE_SM as i8, 0))
+            .inner_margin(Margin::symmetric(SPACE_SM as i8, SPACE_XS as i8))
             .show(ui, |ui| {
                 let hint = "Search every file";
                 let input = field(ui, &mut self.insight.query, hint, f32::INFINITY);
@@ -835,39 +837,93 @@ impl KilnApp {
         }
     }
 
-    pub(crate) fn show_outline_panel(&mut self, ui: &mut Ui) {
+    pub(crate) fn show_outline_panel(&mut self, ui: &mut Ui, embedded: bool) {
         let colors = palette(self.settings.theme);
-        Frame::new()
-            .inner_margin(Margin::symmetric(SPACE_SM as i8, 0))
-            .show(ui, |ui| {
-                let input = field(
-                    ui,
-                    &mut self.insight.outline_filter,
-                    "Filter names",
-                    f32::INFINITY,
-                );
-                if std::mem::take(&mut self.insight.focus) {
-                    input.request_focus();
-                }
-                ui.add_space(6.0);
-                let scopes = [(false, "This file"), (true, "Project")];
-                segmented(ui, &scopes, &mut self.insight.whole_project);
-            });
-        ui.add_space(6.0);
+        let current = self.active_file.as_deref().map(crate::views::slashed);
+        if !embedded {
+            Frame::new()
+                .inner_margin(Margin::symmetric(SPACE_SM as i8, SPACE_XS as i8))
+                .show(ui, |ui| {
+                    let input = field(
+                        ui,
+                        &mut self.insight.outline_filter,
+                        "Filter names",
+                        f32::INFINITY,
+                    );
+                    if std::mem::take(&mut self.insight.focus) {
+                        input.request_focus();
+                    }
+                    ui.add_space(SPACE_SM);
+                    let scopes = [(false, "This file"), (true, "Project")];
+                    segmented(ui, &scopes, &mut self.insight.whole_project);
+                });
+            ui.add_space(SPACE_XS);
+        }
+        let whole = !embedded && self.insight.whole_project;
+        if !whole && current.is_none() {
+            note(ui, "Open a source file to see its structure.");
+            return;
+        }
         let filter = self.insight.outline_filter.trim().to_lowercase();
-        let active = self.active_file.as_deref().map(crate::views::slashed);
-        let whole = self.insight.whole_project;
-        let rows: Vec<&Symbol> = self
-            .insight
-            .symbols
-            .iter()
-            .filter(|symbol| whole || Some(&symbol.path) == active.as_ref())
-            .filter(|symbol| symbol.name.to_lowercase().contains(&filter))
-            .collect();
+        let filter = if embedded { "" } else { filter.as_str() };
+        let mut files = BTreeMap::<&str, Vec<&Symbol>>::new();
+        for symbol in &self.insight.symbols {
+            if whole || Some(&symbol.path) == current.as_ref() {
+                files.entry(&symbol.path).or_default().push(symbol);
+            }
+        }
+        enum Row<'a> {
+            File(&'a str),
+            Symbol(&'a Symbol, usize, bool),
+        }
+        let mut rows = Vec::new();
+        let collapsed = &mut self.insight.collapsed_symbols;
+        for (file, symbols) in files {
+            let parents: HashMap<_, _> = symbols.iter().map(|s| (s.line, s.parent_line)).collect();
+            let children: HashSet<_> = symbols.iter().filter_map(|s| s.parent_line).collect();
+            let mut matches = HashSet::new();
+            if !filter.is_empty() {
+                for symbol in &symbols {
+                    if !symbol.name.to_lowercase().contains(filter) {
+                        continue;
+                    }
+                    let mut parent = Some(symbol.line);
+                    while let Some(line) = parent.filter(|line| matches.insert(*line)) {
+                        parent = parents.get(&line).copied().flatten();
+                    }
+                }
+                if matches.is_empty() {
+                    continue;
+                }
+            }
+            if whole {
+                rows.push(Row::File(file));
+            }
+            let mut levels = HashMap::new();
+            for symbol in symbols {
+                let parent = symbol
+                    .parent_line
+                    .and_then(|line| levels.get(&line).copied());
+                let (level, hidden) = parent.unwrap_or((0, false));
+                let key = (file.to_owned(), symbol.line);
+                levels.insert(
+                    symbol.line,
+                    (
+                        level + 1,
+                        hidden || (filter.is_empty() && collapsed.contains(&key)),
+                    ),
+                );
+                if !hidden && (filter.is_empty() || matches.contains(&symbol.line)) {
+                    rows.push(Row::Symbol(symbol, level, children.contains(&symbol.line)));
+                }
+            }
+        }
         if rows.is_empty() {
             note(
                 ui,
-                if filter.is_empty() {
+                if self.insight.changed.is_some() || self.insight.analysing {
+                    "Reading source symbols…"
+                } else if filter.is_empty() {
                     "No functions, types or variables here yet."
                 } else {
                     "No name matches the filter."
@@ -876,32 +932,80 @@ impl KilnApp {
             return;
         }
         // The symbol the caret is in: the last one that starts above it.
-        let current = rows
+        let active = self
+            .insight
+            .symbols
             .iter()
-            .filter(|symbol| Some(&symbol.path) == active.as_ref())
+            .filter(|symbol| Some(&symbol.path) == current.as_ref())
             .filter(|symbol| symbol.line <= self.cursor_line)
             .max_by_key(|symbol| symbol.line)
             .map(|symbol| (symbol.line, symbol.path.clone()));
         let mut jump = None;
+        let mut toggle = None;
         let list = ScrollArea::vertical()
-            .id_salt("outline")
+            .id_salt(("outline", embedded))
             .auto_shrink([false, false]);
         virtual_rows(ui, list, 26.0, rows.len(), |ui, range| {
             Frame::new()
                 .inner_margin(Margin::symmetric(6, 0))
                 .show(ui, |ui| {
-                    for symbol in &rows[range] {
-                        let on = current.as_ref().is_some_and(|(line, path)| {
+                    for row in &rows[range] {
+                        let Row::Symbol(symbol, depth, expandable) = row else {
+                            if let Row::File(path) = row {
+                                let (rect, _) = list_row(ui, 26.0, false, path);
+                                text_at(
+                                    ui.painter(),
+                                    rect.left_center() + vec2(SPACE_SM, 0.0),
+                                    Align2::LEFT_CENTER,
+                                    path,
+                                    semibold(TEXT_SMALL),
+                                    colors.text_secondary,
+                                    rect.width() - SPACE_MD,
+                                );
+                            }
+                            continue;
+                        };
+                        let on = active.as_ref().is_some_and(|(line, path)| {
                             *line == symbol.line && *path == symbol.path
                         });
                         let (rect, response) = list_row(ui, 26.0, on, &symbol.name);
                         let y = rect.center().y;
-                        symbol_mark(ui, symbol.kind, pos2(rect.left() + 13.0, y));
-                        let place = if whole {
-                            format!("{}:{}", symbol.path, symbol.line)
-                        } else {
-                            symbol.line.to_string()
-                        };
+                        let left = rect.left()
+                            + SPACE_XS
+                            + (*depth as f32 * 12.0).min(rect.width() * 0.24);
+                        let key = (symbol.path.clone(), symbol.line);
+                        let arrow =
+                            Rect::from_center_size(pos2(left + 8.0, y), vec2(16.0, rect.height()));
+                        if *expandable && filter.is_empty() {
+                            let closed = collapsed.contains(&key);
+                            let icon = if closed {
+                                Icon::ChevronRight
+                            } else {
+                                Icon::ChevronDown
+                            };
+                            icons::paint_centered(
+                                ui.painter(),
+                                icon,
+                                arrow.center(),
+                                11.0,
+                                colors.muted,
+                            );
+                            let action = if closed { "Expand" } else { "Collapse" };
+                            let arrow =
+                                ui.interact(arrow, response.id.with("expand"), Sense::click());
+                            arrow.widget_info(|| {
+                                egui::WidgetInfo::labeled(
+                                    egui::Role::Button,
+                                    true,
+                                    format!("{action} {}", symbol.name),
+                                )
+                            });
+                            if arrow.on_hover_text(format!("{action} members")).clicked() {
+                                toggle = Some(key);
+                            }
+                        }
+                        symbol_mark(ui, symbol.kind, pos2(left + 25.0, y));
+                        let place = symbol.line.to_string();
                         let place = text_at(
                             ui.painter(),
                             pos2(rect.right() - 8.0, y),
@@ -911,7 +1015,7 @@ impl KilnApp {
                             colors.muted,
                             rect.width() * 0.45,
                         );
-                        let left = rect.left() + 26.0;
+                        let left = left + 37.0;
                         text_at(
                             ui.painter(),
                             pos2(left, y),
@@ -921,15 +1025,47 @@ impl KilnApp {
                             colors.text,
                             place.left() - left - 8.0,
                         );
-                        let about = format!("{}, {}", symbol.text, symbol.kind.label());
+                        let about = format!(
+                            "{}\n{}:{} · Click to jump",
+                            symbol.text, symbol.path, symbol.line
+                        );
                         if response.on_hover_text(about).clicked() {
-                            jump = Some((symbol.path.clone(), symbol.line));
+                            jump = Some((symbol.path.clone(), symbol.line, symbol.name.clone()));
                         }
                     }
                 });
         });
-        if let Some((path, line)) = jump {
-            self.go_to_symbol(&path, line);
+        if let Some(key) = toggle {
+            if !collapsed.remove(&key) {
+                collapsed.insert(key);
+            }
+        } else if let Some((path, line, name)) = jump {
+            match self.select_file(native(&path)) {
+                Ok(()) => {
+                    let needle = name.rsplit("::").next().unwrap_or(&name);
+                    let column = self
+                        .editor_text
+                        .lines()
+                        .nth(line - 1)
+                        .and_then(|text| {
+                            let word = |character: Option<char>| {
+                                character.is_some_and(|character| {
+                                    character.is_alphanumeric() || character == '_'
+                                })
+                            };
+                            let (byte, _) = text.match_indices(needle).find(|(byte, _)| {
+                                !word(text[..*byte].chars().next_back())
+                                    && !word(text[byte + needle.len()..].chars().next())
+                            })?;
+                            Some(text[..byte].chars().count() + 1)
+                        })
+                        .unwrap_or(1);
+                    self.pending_jump = Some((line, column));
+                    self.status = format!("{name} · {path}:{line}");
+                    ui.ctx().request_repaint();
+                }
+                Err(error) => self.error = Some(error.to_string()),
+            }
         }
     }
 
@@ -1048,6 +1184,10 @@ impl KilnApp {
             .content_margin(Margin::symmetric(SPACE_SM as i8, 0))
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
+                if text_button(ui, "Board reference…", ButtonKind::Secondary, true).clicked() {
+                    self.open_board_reference();
+                }
+                ui.add_space(SPACE_SM);
                 for issue in &report.issues {
                     let tone = severity(issue.level)
                         .map_or(colors.muted, |level| severity_tone(level, &colors));
@@ -1089,7 +1229,7 @@ impl KilnApp {
                 }
                 match self.insight.board {
                     Some(board) => {
-                        hint(ui, board.name);
+                        hint(ui, &format!("Code map · {}", board.name));
                         ui.add_space(SPACE_SM);
                         if let Some(pin) = pinout(ui, &colors, board, &report, self.insight.pin) {
                             self.insight.pin = Some(pin);

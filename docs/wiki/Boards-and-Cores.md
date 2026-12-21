@@ -41,16 +41,28 @@ started again; nothing is left half-installed inside your project.
 ## Board options
 
 Some boards are really several boards. A Nano can have an old or a new bootloader; an ESP32
-has a flash size and a partition scheme. When a board has options, Kiln shows **Load board
-options** after selecting it.
+has a flash size and a partition scheme. Kiln reads these menus from the installed board core.
 
 1. Select the board.
-2. Choose **Load board options**.
+2. Open **Board → Board options…**.
 3. Pick the variant that matches the hardware in your hand. The menu on the Nano that matters
    most is the processor: **ATmega328P** for the classic Nano, **ATmega328P (Old Bootloader)**
    for the clones that fail to upload otherwise.
 
 The choice belongs to the selected board and is applied to every build until you change it.
+
+## Board reference
+
+Open **Board reference…** from **Boards**, **Pins**, or the command palette. Choose the exact
+physical board: **Arduino Uno R3**, **Arduino Nano (classic)**, or **ESP32-DevKitC V4 with
+WROOM-32E**. The component-side diagram shows header positions and USB orientation. Search
+highlights matching pins without moving them, and clicking a pin shows its identifier and
+functions.
+
+**Save SVG…** exports the same diagram with the manufacturer link and board revision attached.
+The reference never changes the build target. A generic ESP32 target does not identify a physical
+header layout, so select the exact reference before wiring. GPIO16 and GPIO17 availability depends
+on the module; verify the WROOM-32E marking.
 
 ## Pinning versions
 

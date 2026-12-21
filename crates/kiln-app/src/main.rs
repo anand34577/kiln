@@ -1,6 +1,7 @@
 mod app;
 mod assistant;
 mod bench;
+mod board_reference;
 mod completion;
 mod components;
 mod debugger;
@@ -20,6 +21,7 @@ mod lines;
 mod monitor;
 mod packages;
 mod panels;
+mod plugin_catalog;
 mod plugins;
 mod providers;
 mod report;
