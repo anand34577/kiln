@@ -1,5 +1,6 @@
 use crate::{
     app::{ConsoleTab, KilnApp},
+    components::{text_button, ButtonKind},
     studio::heading,
     theme::palette,
 };
@@ -353,7 +354,7 @@ impl KilnApp {
                 .on_hover_text(
                     "Each part holds up to 32 MiB or 500,000 frames. Replay each file separately.",
                 );
-                if ui.button("Stop recording").clicked() {
+                if text_button(ui, "Stop recording", ButtonKind::Secondary, true).clicked() {
                     l.file = None;
                 }
             } else if ui
@@ -375,9 +376,13 @@ impl KilnApp {
                     }
                 }
             }
-            if ui
-                .add_enabled(l.play.is_none(), egui::Button::new("Open recording…"))
-                .clicked()
+            if text_button(
+                ui,
+                "Open recording…",
+                ButtonKind::Secondary,
+                l.play.is_none(),
+            )
+            .clicked()
             {
                 if let Some(p) = rfd::FileDialog::new()
                     .add_filter("Kiln capture", &["krec"])
@@ -397,7 +402,7 @@ impl KilnApp {
                 l.speed = 1.;
             }
             if l.play.is_some() {
-                if ui.button("Stop replay").clicked() {
+                if text_button(ui, "Stop replay", ButtonKind::Secondary, true).clicked() {
                     l.play = None;
                 }
             } else {
@@ -407,12 +412,13 @@ impl KilnApp {
                         .speed(0.1)
                         .suffix("×"),
                 );
-                replay = ui
-                    .add_enabled(
-                        offline && !l.frames.is_empty() && l.file.is_none(),
-                        egui::Button::new("Replay"),
-                    )
-                    .clicked();
+                replay = text_button(
+                    ui,
+                    "Replay",
+                    ButtonKind::Secondary,
+                    offline && !l.frames.is_empty() && l.file.is_none(),
+                )
+                .clicked();
             }
             ui.weak(format!("{} / {} reads", l.index, l.frames.len()));
         });
@@ -480,7 +486,7 @@ impl KilnApp {
             self.plot.clear();
             self.open_dock(ConsoleTab::Serial);
         }
-        if ui.button("Show monitor").clicked() {
+        if text_button(ui, "Show monitor", ButtonKind::Secondary, true).clicked() {
             self.open_dock(ConsoleTab::Serial);
         }
     }
@@ -509,9 +515,13 @@ impl KilnApp {
         );
         let report = &self.insight.pins;
         let wires = self.studio.cfg.wires.entry(id).or_default();
-        if ui
-            .add_enabled(!wires.is_empty(), egui::Button::new("Copy wiring table"))
-            .clicked()
+        if text_button(
+            ui,
+            "Copy wiring table",
+            ButtonKind::Secondary,
+            !wires.is_empty(),
+        )
+        .clicked()
         {
             let mut table = String::from("Signal\tPin\tSketch use\n");
             for (name, pin) in wires.iter() {
@@ -582,7 +592,10 @@ impl KilnApp {
         });
         for (name, pin) in wires.clone() {
             ui.horizontal_wrapped(|ui| {
-                if ui.small_button("×").clicked() {
+                if text_button(ui, "Remove", ButtonKind::Quiet, true)
+                    .on_hover_text(format!("Remove {name}"))
+                    .clicked()
+                {
                     wires.remove(&name);
                 }
                 ui.label(format!("{name} → {pin}"));

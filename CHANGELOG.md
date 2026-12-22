@@ -4,6 +4,66 @@ All notable changes to Kiln are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.0] - 2026-12-22
+
+### Added
+
+- One-click clangd setup: when the language server is missing, Install clangd on
+  the start screen and in Preferences, under Tools, downloads the official
+  binary from the clangd GitHub releases over https, checks it against the
+  digest the release publishes, unpacks the one file it needs and points Kiln at
+  it, with a progress bar while it downloads.
+- Interface scale: Preferences, under Appearance, zooms the whole interface, and
+  Ctrl+= zooms in, Ctrl+- zooms out and Ctrl+0 returns to 100 percent.
+- Ctrl and the wheel over the editor, or Ctrl and Up/Down, change the code size,
+  the way other editors do.
+- Choose the AI model at runtime: the assistant asks a provider which models it offers
+  (`/models`, OpenAI-compatible and Anthropic), keeps a chosen model per provider, and
+  switches between them between questions. The providers dialog can load the model list
+  for an address before saving it.
+- Each assistant answer says which provider and model produced it, and the whole
+  conversation can be copied as Markdown.
+- Git history draws one connected timeline per commit with its branch tips, such as
+  `HEAD -> main`.
+- Builds show their running time beside the spinner in the header.
+- Target device and monitor connections show brief, dismissible toast notifications. Physical
+  removal, automatic reconnection and manual monitor changes use distinct wording, and the cards
+  expose a polite accessibility status without taking focus.
+
+### Changed
+
+- Buttons, fields and segmented controls are taller in both densities, and icon
+  buttons grow with them.
+- The editor's first line sits lower, with room to breathe above the code.
+- Segmented choices such as Memory's Flash and RAM highlight on hover, and the
+  selected one shows in the accent colour.
+- The Debug panel no longer draws a second copy of itself into the sidebar header, and
+  asking for the sidebar in a window where it and the assistant do not both fit closes
+  the assistant instead of leaving the sidebar hidden.
+- Every button in the app is one of the shared styles: the dashboard's pages, the
+  boards and libraries managers, the build history, the serial lab, wiring, MQTT,
+  releases, second board and the utility calculators included. Sketch chips, the dock tab
+  strip and the Tests panel follow the shared spacing scale.
+- clangd is also looked for in the Arduino and PlatformIO tool folders, so PlatformIO's
+  own clangd is found without setting a path. The Toolchains list explains what is
+  missing without it.
+- Library examples, git reads and model lists show a spinner while they load.
+- Second board is now an opt-in "Second board (optional)" disclosure instead of permanent Serial
+  clutter. Its purpose is explicit: an independent monitor for another physical board, not an
+  upload target. An active second monitor remains visible.
+
+### Fixed
+
+- Serial port pickers refresh automatically while Kiln is running, including when a board is
+  added, removed or assigned a different port. A remembered USB device follows its unique identity;
+  a manually selected port is never treated as connected after it disappears.
+- Removing a board closes stale primary and second-board monitor sessions instead of leaving a false
+  connected state. The primary monitor waits and reconnects when its device returns, fatal serial
+  writes close the worker, and every upload rescans ports without redirecting an approved flash to
+  different hardware.
+- Toast dismiss controls stay aligned for short and wrapped messages, and the Dashboard/Back to code
+  action keeps its right margin.
+
 ## [0.7.0] - 2026-12-22
 
 ### Added

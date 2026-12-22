@@ -190,6 +190,7 @@ fn converse(app: &mut KilnApp) {
         answer: "The LED toggles every `interval`, which is **500 ms**, so one full blink takes a second.\n\nTo blink twice as fast:\n\n```cpp\nconst unsigned long interval = 250;\n```\n- Nothing else depends on it.\n- `motorSpeed()` then prints twice as often.".into(),
         events: vec![step("find_symbol", "interval"), step("read_file", "Blink.ino")],
         error: None,
+        model: "Local model · qwen2.5-coder:14b".into(),
     }];
 }
 

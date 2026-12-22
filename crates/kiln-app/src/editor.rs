@@ -150,6 +150,7 @@ impl KilnApp {
         );
         let ui = &mut strip_ui;
         ui.spacing_mut().item_spacing.x = 2.0;
+        ui.add_space(SPACE_SM);
         if ui
             .selectable_label(
                 self.studio.open,
@@ -448,6 +449,52 @@ impl KilnApp {
         let Some(path) = self.active_file.clone() else {
             return;
         };
+        // Ctrl and the wheel, or Ctrl and Up/Down, change the code size the
+        // way other editors do. The events are consumed, so the editor does
+        // not scroll instead, and only while the pointer is over it.
+        let over = ui.input(|input| {
+            input
+                .pointer
+                .hover_pos()
+                .is_some_and(|at| ui.max_rect().contains(at))
+        }) && !self.terminal_focused;
+        if over {
+            let mut step = 0.0f32;
+            ui.input_mut(|input| {
+                input.events.retain(|event| match event {
+                    egui::Event::MouseWheel {
+                        delta, modifiers, ..
+                    } if modifiers.command => {
+                        step += delta.y.signum();
+                        false
+                    }
+                    egui::Event::Key {
+                        key: egui::Key::ArrowUp,
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } if modifiers.command && !modifiers.shift => {
+                        step += 1.0;
+                        false
+                    }
+                    egui::Event::Key {
+                        key: egui::Key::ArrowDown,
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } if modifiers.command && !modifiers.shift => {
+                        step -= 1.0;
+                        false
+                    }
+                    _ => true,
+                });
+            });
+            if step != 0.0 {
+                self.settings.editor_font_size =
+                    (self.settings.editor_font_size + step * 0.5).clamp(10.0, 24.0);
+                ui.ctx().request_repaint();
+            }
+        }
         let theme = self.settings.editor_theme.unwrap_or(self.settings.theme);
         let colors = palette(theme);
         let editor_id = ui.make_persistent_id((
@@ -600,9 +647,9 @@ impl KilnApp {
                     .desired_rows(1)
                     .min_size(size)
                     .margin(Margin {
-                        left: 10,
+                        left: 12,
                         right: 24,
-                        top: 8,
+                        top: 14,
                         bottom: 48,
                     })
                     .frame(Frame::NONE)

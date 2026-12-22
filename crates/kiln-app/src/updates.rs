@@ -78,7 +78,7 @@ pub(crate) enum Updates {
 }
 
 /// Encrypted, except to this computer itself.
-fn secure(url: &str) -> Result<reqwest::Url, String> {
+pub(crate) fn secure(url: &str) -> Result<reqwest::Url, String> {
     let url = reqwest::Url::parse(url.trim()).map_err(|error| format!("{url}: {error}"))?;
     let local = matches!(url.host_str(), Some("127.0.0.1" | "localhost"));
     if url.scheme() == "https" || (url.scheme() == "http" && local) {
@@ -88,7 +88,7 @@ fn secure(url: &str) -> Result<reqwest::Url, String> {
     }
 }
 
-fn client() -> Result<reqwest::Client, String> {
+pub(crate) fn client() -> Result<reqwest::Client, String> {
     let follow = reqwest::redirect::Policy::custom(|attempt| {
         if attempt.previous().len() > 5 || secure(attempt.url().as_str()).is_err() {
             attempt.error("an unsafe redirect")
@@ -105,7 +105,7 @@ fn client() -> Result<reqwest::Client, String> {
         .map_err(|error| error.to_string())
 }
 
-async fn get(url: &str) -> Result<reqwest::Response, String> {
+pub(crate) async fn get(url: &str) -> Result<reqwest::Response, String> {
     let answer = client()?.get(secure(url)?).send().await;
     answer
         .and_then(reqwest::Response::error_for_status)

@@ -16,6 +16,7 @@ egui.workspace = true
 egui_plot.workspace = true
 eframe.workspace = true
 directories.workspace = true
+flate2 = "1"
 kiln-agent = { path = "../kiln-agent" }
 kiln-build = { path = "../kiln-build" }
 kiln-core = { path = "../kiln-core" }

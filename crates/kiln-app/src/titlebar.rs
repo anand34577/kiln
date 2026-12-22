@@ -202,11 +202,7 @@ impl KilnApp {
             Link::None
         } else if self.monitoring() {
             Link::Monitoring
-        } else if self
-            .ports
-            .iter()
-            .any(|port| port.name == self.selected_port)
-        {
+        } else if self.studio.matches_port(&self.ports, &self.selected_port) {
             Link::Present
         } else {
             Link::Missing
@@ -286,7 +282,10 @@ impl KilnApp {
         );
         let (tone, note) = match link {
             Link::None => (colors.muted, "Choose the port your board is on"),
-            Link::Missing => (colors.warning, "This port is not connected right now"),
+            Link::Missing => (
+                colors.warning,
+                "The selected device is not available on this port",
+            ),
             Link::Present => (colors.secondary, "Board detected on this port"),
             Link::Monitoring => (colors.secondary, "Serial monitor is open on this port"),
         };
@@ -396,7 +395,10 @@ impl KilnApp {
         egui::Popup::menu(response).width(300.0).show(|ui| {
             menu_heading(ui, "Port");
             if self.ports.is_empty() {
-                menu_note(ui, "No serial ports found. Plug in a board and rescan.");
+                menu_note(
+                    ui,
+                    "No serial ports found. Plug in a board; this list refreshes automatically.",
+                );
             }
             for port in &self.ports {
                 let detail = port.description.as_deref().unwrap_or_default();
@@ -405,7 +407,7 @@ impl KilnApp {
                 }
             }
             if self.link() == Link::Missing {
-                menu_row(ui, &self.selected_port, "not connected", true);
+                menu_row(ui, &self.selected_port, "device unavailable", true);
             }
             ui.separator();
             if !self.selected_port.is_empty() && menu_row(ui, "Use no port", "", false) {
@@ -435,6 +437,15 @@ impl KilnApp {
             }
             ui.add_space(2.0);
             ui.add(egui::Spinner::new().size(14.0).color(colors.accent));
+            if let Some(started) = self.build_started {
+                let seconds = started.elapsed().as_secs();
+                ui.label(
+                    RichText::new(format!("{}:{:02}", seconds / 60, seconds % 60))
+                        .font(FontId::monospace(TEXT_SMALL))
+                        .color(colors.text_secondary),
+                )
+                .on_hover_text("How long this build has been running");
+            }
             return;
         }
         let ready = !self.busy && !self.packages.running && !self.agent_busy;

@@ -367,16 +367,43 @@ impl KilnApp {
                 apply_theme(ui.ctx(), self.settings.theme, self.settings.density);
             }
         });
-        form_row(ui, "Code size", "Editor and terminal text", |ui| {
-            slider(
-                ui,
-                "Code size",
-                &mut self.settings.editor_font_size,
-                10.0..=24.0,
-                0.5,
-                190.0,
-            );
-        });
+        form_row(
+            ui,
+            "Interface scale",
+            "Everything: text, buttons and panels",
+            |ui| {
+                let colors = app_palette(ui);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = SPACE_XS;
+                    let mut scale = self.settings.ui_scale;
+                    slider(ui, "Interface scale", &mut scale, 0.75..=1.5, 0.05, 190.0);
+                    ui.label(
+                        RichText::new(format!("{:.0}%", scale * 100.0))
+                            .size(TEXT_SMALL)
+                            .color(colors.text_secondary),
+                    );
+                    if (scale - self.settings.ui_scale).abs() > f32::EPSILON {
+                        // Whole percent steps, so keyboard nudges land cleanly.
+                        self.settings.ui_scale = (scale * 100.0).round() / 100.0;
+                    }
+                });
+            },
+        );
+        form_row(
+            ui,
+            "Code size",
+            "Editor and terminal text. Ctrl and the wheel in the editor change it",
+            |ui| {
+                slider(
+                    ui,
+                    "Code size",
+                    &mut self.settings.editor_font_size,
+                    10.0..=24.0,
+                    0.5,
+                    190.0,
+                );
+            },
+        );
     }
 
     fn assistant_settings(&mut self, ui: &mut Ui) {
@@ -509,6 +536,7 @@ impl KilnApp {
     fn tool_settings(&mut self, ui: &mut Ui) {
         let colors = palette(self.settings.theme);
         let tools = self.tools.clone();
+        let mut install_clangd = false;
         for (index, path) in [
             &mut self.settings.arduino_cli,
             &mut self.settings.platformio,
@@ -547,11 +575,17 @@ impl KilnApp {
                                 .size(TEXT_SMALL)
                                 .color(colors.warning),
                         );
+                        install_clangd = true;
                     }
                 }
             } else {
                 hint(ui, "Checked when you save.");
             }
+            ui.add_space(SPACE_MD);
+        }
+        // Drawn after the loop, which borrows the tool paths while it runs.
+        if install_clangd {
+            self.clangd_setup_controls(ui);
             ui.add_space(SPACE_MD);
         }
         caption(ui, "Additional board URLs");

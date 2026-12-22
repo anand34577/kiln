@@ -27,9 +27,7 @@ use crate::{
         text_button, ButtonKind,
     },
     icons::Icon,
-    theme::{
-        palette, semibold, Palette, SPACE_MD, SPACE_SM, SPACE_XS, TEXT_BODY, TEXT_META, TEXT_SMALL,
-    },
+    theme::{palette, semibold, Palette, SPACE_MD, SPACE_SM, SPACE_XS, TEXT_META, TEXT_SMALL},
     views::note,
 };
 
@@ -687,20 +685,16 @@ impl KilnApp {
         self.send_watches();
     }
 
-    /// The Debug panel in the sidebar.
+    /// The Debug panel's header actions. The title strip already says Debug;
+    /// the controls belong to the panel body below it.
     pub(crate) fn debug_header(&mut self, ui: &mut Ui) {
         let colors = palette(self.settings.theme);
-        ui.add_space(SPACE_SM);
-        ui.horizontal(|ui| {
-            ui.add_space(SPACE_SM);
-            ui.label(
-                RichText::new("Debug")
-                    .font(semibold(TEXT_BODY))
-                    .color(colors.text),
-            );
-        });
-        ui.add_space(SPACE_SM);
-        self.show_debug_panel(ui);
+        match self.debug.phase {
+            Phase::Building | Phase::Connecting => {
+                ui.add(egui::Spinner::new().size(12.0).color(colors.muted));
+            }
+            _ => {}
+        }
     }
 
     pub(crate) fn show_debug_panel(&mut self, ui: &mut Ui) {

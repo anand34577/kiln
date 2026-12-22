@@ -182,6 +182,14 @@ impl AgentConfig {
         Ok(())
     }
 
+    /// The id of the provider a request with `id` would use: the given one,
+    /// then the default, then the first configured.
+    pub fn provider_id<'a>(&'a self, id: Option<&'a str>) -> Option<&'a str> {
+        id.filter(|id| !id.is_empty())
+            .or(self.default_provider.as_deref())
+            .or_else(|| self.providers.first().map(|provider| provider.id.as_str()))
+    }
+
     pub fn provider(&self, id: Option<&str>) -> Result<ProviderConfig> {
         let id = id
             .or(self.default_provider.as_deref())
@@ -234,6 +242,17 @@ mod tests {
         assert_eq!(AgentConfig::load(&path).unwrap().providers[1].id, "claude");
         assert!(AgentConfig::append(&path, &claude).is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), contents);
+    }
+
+    #[test]
+    fn the_provider_id_falls_back_to_the_default_and_the_first() {
+        let mut config: AgentConfig = toml::from_str(AgentConfig::example_toml()).unwrap();
+        assert_eq!(config.provider_id(None), Some("local-ollama"));
+        assert_eq!(config.provider_id(Some("")), Some("local-ollama"));
+        assert_eq!(config.provider_id(Some("other")), Some("other"));
+        config.providers.clear();
+        config.default_provider = None;
+        assert_eq!(config.provider_id(None), None);
     }
 
     #[test]

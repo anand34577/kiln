@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::{
-    config::AgentConfig,
+    config::{AgentConfig, ProviderConfig},
     provider::{AgentToolCall, ChatMessage, ChatProvider, ChatRequest, ProviderClient},
     AgentError, Result,
 };
@@ -110,6 +110,7 @@ impl AgentService {
     pub async fn run(
         &self,
         provider_id: Option<&str>,
+        model: Option<&str>,
         mode: AgentMode,
         history: &[Exchange],
         prompt: &str,
@@ -120,7 +121,7 @@ impl AgentService {
                 "enter a prompt before running the agent".into(),
             ));
         }
-        let provider = self.config.provider(provider_id)?;
+        let provider = self.provider(provider_id, model)?;
         let client = ProviderClient::connect(provider.clone()).await?;
         let context = trim_context(context, provider.context_window);
         let mut messages = vec![ChatMessage::system(system_prompt(
@@ -154,13 +155,23 @@ impl AgentService {
     pub async fn resume(
         &self,
         provider_id: Option<&str>,
+        model: Option<&str>,
         run: AgentRun,
         approved: bool,
     ) -> Result<AgentRun> {
-        let provider = self.config.provider(provider_id)?;
+        let provider = self.provider(provider_id, model)?;
         let client = ProviderClient::connect(provider.clone()).await?;
         self.advance(&client, provider.supports_tools, run, Some(approved))
             .await
+    }
+
+    /// The configured provider, with the user's model choice in its place.
+    fn provider(&self, provider_id: Option<&str>, model: Option<&str>) -> Result<ProviderConfig> {
+        let mut provider = self.config.provider(provider_id)?;
+        if let Some(model) = model.filter(|model| !model.trim().is_empty()) {
+            provider.model = model.trim().to_owned();
+        }
+        Ok(provider)
     }
 
     async fn advance(

@@ -298,10 +298,17 @@ impl KilnApp {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let (text, hover) = match found {
                         Some(path) => ("Ready", path.display().to_string()),
-                        None => (
-                            "Not found",
-                            format!("Kiln looked for {}", program.display()),
-                        ),
+                        None => match *name {
+                            crate::app::LANGUAGE_SERVER => (
+                                "Not found",
+                                "Optional: completion, hover, go-to-definition and formatting need clangd. Kiln also looks in the Arduino and PlatformIO tool folders, and the button below downloads and sets up the official binary. Or set a path in Preferences, under Tools."
+                                    .to_owned(),
+                            ),
+                            _ => (
+                                "Not found",
+                                format!("Kiln looked for {}", program.display()),
+                            ),
+                        },
                     };
                     ui.label(
                         RichText::new(text)
@@ -330,6 +337,15 @@ impl KilnApp {
                 self.open_libraries();
             }
         });
+        // clangd is the one toolchain a click can install by itself.
+        if self
+            .tools
+            .iter()
+            .any(|(name, _, found)| *name == crate::app::LANGUAGE_SERVER && found.is_none())
+        {
+            ui.add_space(SPACE_SM);
+            self.clangd_setup_controls(ui);
+        }
     }
 }
 
@@ -341,7 +357,7 @@ fn heading(ui: &mut Ui, text: &str, colors: &Palette) {
     );
     ui.add_space(SPACE_SM);
     hairline(ui);
-    ui.add_space(SPACE_XS);
+    ui.add_space(SPACE_SM);
 }
 
 // Oblique projection keeps the board crisp at fractional desktop scale factors.

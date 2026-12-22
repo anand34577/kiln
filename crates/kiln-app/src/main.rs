@@ -2,6 +2,7 @@ mod app;
 mod assistant;
 mod bench;
 mod board_reference;
+mod clangd_setup;
 mod completion;
 mod components;
 mod debugger;
@@ -38,10 +39,12 @@ mod syntax;
 mod terminal;
 mod theme;
 mod titlebar;
+mod toast;
 mod transport;
 mod updates;
 mod views;
 mod welcome;
+mod zip;
 
 use std::path::{Path, PathBuf};
 

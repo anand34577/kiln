@@ -232,10 +232,11 @@ fn run_port(
     port_name: String,
 ) {
     let mut buffer = [0_u8; 4096];
-    while !stop.load(Ordering::SeqCst) {
+    'port: while !stop.load(Ordering::SeqCst) {
         while let Ok(bytes) = writes.try_recv() {
             if let Err(error) = port.write_all(&bytes).and_then(|_| port.flush()) {
                 let _ = events.try_send(SerialEvent::Error(error.to_string()));
+                break 'port;
             }
         }
         match port.read(&mut buffer) {

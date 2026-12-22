@@ -34,7 +34,7 @@ impl KilnApp {
         ui.set_min_height(ui.available_height());
         ui.spacing_mut().item_spacing.y = 0.0;
         Frame::new()
-            .inner_margin(Margin::symmetric(6, 0))
+            .inner_margin(Margin::symmetric(SPACE_MD as i8, 0))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.set_height(STRIP_HEIGHT - 1.0);
@@ -194,18 +194,31 @@ impl KilnApp {
             return;
         }
         let open = self.monitoring();
+        let present = self.selected_port_present();
+        let waiting = self.reconnect.is_some();
+        let valid = self.studio.matches_port(&self.ports, &self.selected_port);
         ui.add_space(4.0);
-        let ready = !self.selected_port.is_empty() && !self.busy;
+        let ready = !self.busy && (open || waiting || valid);
         let label = if open {
             "Disconnect"
-        } else if self.reconnect.is_some() {
+        } else if waiting {
             "Stop waiting"
+        } else if !self.selected_port.is_empty() && !present {
+            "Port offline"
         } else {
             "Connect"
         };
         let connect = text_button(ui, label, ButtonKind::Secondary, ready);
         let connect = if self.selected_port.is_empty() {
             connect.on_disabled_hover_text("Choose a port in the header first")
+        } else if !present && !waiting {
+            connect.on_disabled_hover_text(
+                "This port is offline. Kiln refreshes the port list automatically.",
+            )
+        } else if !valid && !open && !waiting {
+            connect.on_disabled_hover_text(
+                "The remembered device is offline or ambiguous. Choose its current port.",
+            )
         } else {
             connect
         };
@@ -471,11 +484,33 @@ impl KilnApp {
                 ui,
                 Icon::Serial,
                 "No port chosen",
-                "Plug in a board, then choose its port in the header.",
+                "Plug in a board. Kiln detects it automatically; then choose its port in the header.",
                 Some("Rescan ports"),
             ) {
                 self.refresh_ports();
             }
+        } else if !self.selected_port_present() {
+            empty_state(
+                ui,
+                Icon::Serial,
+                "Port offline",
+                &format!(
+                    "{} is not connected. Kiln checks for boards automatically; connect when it reappears.",
+                    self.selected_port
+                ),
+                None,
+            );
+        } else if !self.studio.matches_port(&self.ports, &self.selected_port) {
+            empty_state(
+                ui,
+                Icon::Serial,
+                "Device unavailable",
+                &format!(
+                    "The selected device is not available on {}. Choose its current port in the header.",
+                    self.selected_port
+                ),
+                None,
+            );
         } else {
             empty_state(
                 ui,

@@ -49,7 +49,7 @@ that are not part of writing a sketch:
 
 - **Devices** remembers names against unique USB vendor, product and serial numbers. Automatic
   matching is for the primary device. If a board has no unique ID, check its port by hand
-  before uploading. Board B stays independent in the Serial dock.
+  before uploading. The optional second board stays independent in the Serial dock.
 - **Builds** saves local profiles for target, USB identity, baud, warnings and memory limits.
   **Apply** switches settings; Kiln restores the active profile when you reopen the project. A
   pinned Arduino target takes precedence. Add each target to the matrix and choose **Verify

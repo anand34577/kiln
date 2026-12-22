@@ -1,20 +1,43 @@
 use crate::app::KilnApp;
-use egui::Ui;
+use crate::{
+    components::{text_button, ButtonKind},
+    theme::{semibold, SPACE_MD, SPACE_SM, SPACE_XS, TEXT_SMALL},
+};
+use egui::{RichText, Ui};
 pub use kiln_insight::templates::EXAMPLES;
 use kiln_project::Project;
 impl KilnApp {
     pub(crate) fn starter_grid(&mut self, ui: &mut Ui) {
-        ui.strong("Start with a working sketch");
-        ui.weak("Create an editable copy. Check the selected board and library requirements before uploading.");
+        let colors = crate::theme::palette(self.settings.theme);
+        ui.label(
+            RichText::new("Start with a working sketch")
+                .font(semibold(15.0))
+                .color(colors.text),
+        );
+        ui.add_space(SPACE_XS);
+        ui.label(
+            RichText::new("Create an editable copy. Check the selected board and library requirements before uploading.")
+                .size(TEXT_SMALL)
+                .color(colors.text_secondary),
+        );
+        ui.add_space(SPACE_MD);
+        // Rows of chips need air between them, not only between columns.
         ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(SPACE_SM, SPACE_SM);
             for &(name, description, code) in EXAMPLES {
-                if ui.button(name).on_hover_text(description).clicked() {
+                if text_button(ui, name, ButtonKind::Secondary, true)
+                    .on_hover_text(description)
+                    .clicked()
+                {
                     if let Err(e) = self.new_starter(name, code) {
                         self.error = Some(e.to_string());
                     }
                 }
             }
-            if ui.button("Library examples…").clicked() {
+            if text_button(ui, "Library examples…", ButtonKind::Secondary, true)
+                .on_hover_text("Examples that came with the installed libraries")
+                .clicked()
+            {
                 self.open_examples();
             }
         });

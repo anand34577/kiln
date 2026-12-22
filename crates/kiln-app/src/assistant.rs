@@ -5,7 +5,7 @@ use egui::{
     text::LayoutJob, Align, CornerRadius, FontId, Frame, Label, Layout, Margin, RichText,
     ScrollArea, Stroke, TextEdit, TextFormat, Ui,
 };
-use kiln_agent::{AgentError, AgentMode, AgentRun, Exchange, Progress, ToolEvent};
+use kiln_agent::{AgentError, AgentMode, AgentRun, Exchange, Progress, ProviderClient, ToolEvent};
 use kiln_mcp::{tool_definitions, Change};
 use tokio::task::AbortHandle;
 
@@ -26,6 +26,15 @@ use crate::{
 
 /// Earlier turns sent along with a new question.
 const REMEMBERED_TURNS: usize = 8;
+
+/// The models providers list, asked for in the background.
+#[derive(Default)]
+pub(crate) struct Models {
+    pub by_provider: std::collections::HashMap<String, Vec<String>>,
+    /// The provider whose list is being read.
+    pub loading: Option<String>,
+    pub error: Option<String>,
+}
 
 #[derive(Default)]
 pub(crate) struct Assistant {
@@ -59,6 +68,8 @@ pub(crate) struct Turn {
     pub answer: String,
     pub events: Vec<ToolEvent>,
     pub error: Option<String>,
+    /// Which provider and model answered, such as `Claude · claude-opus-5-5`.
+    pub model: String,
 }
 
 enum Job {
@@ -115,10 +126,12 @@ impl KilnApp {
             prompt: prompt.clone(),
             context: self.agent_context(),
         };
+        let model = self.agent_label();
         if self.spawn_agent(self.agent_mode, provider, job) {
             self.agent_prompt.clear();
             self.assistant.turns.push(Turn {
                 prompt,
+                model,
                 ..Default::default()
             });
         }
@@ -160,6 +173,7 @@ impl KilnApp {
         self.sync_target();
         self.assistant.run += 1;
         self.assistant.provider = provider.clone();
+        let model = self.current_model_override(&provider);
         let id = self.assistant.run;
         let sender = self.message_tx.clone();
         let steps = sender.clone();
@@ -180,11 +194,20 @@ impl KilnApp {
                     context,
                 } => {
                     agent
-                        .run(provider.as_deref(), mode, &history, &prompt, &context)
+                        .run(
+                            provider.as_deref(),
+                            model.as_deref(),
+                            mode,
+                            &history,
+                            &prompt,
+                            &context,
+                        )
                         .await
                 }
                 Job::Continue { run, approved } => {
-                    agent.resume(provider.as_deref(), run, approved).await
+                    agent
+                        .resume(provider.as_deref(), model.as_deref(), run, approved)
+                        .await
                 }
             };
             let result = result.map_err(|error: AgentError| error.to_string());
@@ -337,19 +360,233 @@ impl KilnApp {
         self.persist_preferences();
     }
 
+    /// The model the user picked for the provider a run would use, if any.
+    fn current_model_override(&self, provider: &str) -> Option<String> {
+        let id = self.agent_config.provider_id(Some(provider))?.to_owned();
+        self.settings
+            .ai_models
+            .get(&id)
+            .filter(|model| !model.is_empty())
+            .cloned()
+    }
+
+    /// Who would answer: the provider's name and the model in use.
+    fn agent_label(&self) -> String {
+        let Some(id) = self
+            .agent_config
+            .provider_id(Some(&self.agent_provider))
+            .map(str::to_owned)
+        else {
+            return String::new();
+        };
+        let Some(provider) = self.agent_config.providers.iter().find(|p| p.id == id) else {
+            return String::new();
+        };
+        let model = self
+            .settings
+            .ai_models
+            .get(&id)
+            .filter(|model| !model.is_empty())
+            .unwrap_or(&provider.model);
+        format!("{} · {}", provider.display_name(), model)
+    }
+
+    /// The whole conversation as Markdown, to paste anywhere.
+    fn conversation_markdown(&self) -> String {
+        let mut text = String::new();
+        for turn in &self.assistant.turns {
+            text.push_str(&format!("## {}\n\n", turn.prompt.trim()));
+            for event in &turn.events {
+                let outcome = if event.success { "ok" } else { "failed" };
+                text.push_str(&format!(
+                    "- `{}` {} ({outcome})\n",
+                    event.tool,
+                    event.subject.trim()
+                ));
+            }
+            if !turn.answer.is_empty() {
+                text.push_str(&format!("\n{}\n\n", turn.answer.trim()));
+            }
+            if let Some(error) = &turn.error {
+                text.push_str(&format!("> Stopped: {error}\n\n"));
+            }
+        }
+        text
+    }
+
+    /// Ask the current provider which models it offers.
+    pub(crate) fn fetch_models(&mut self) {
+        let Some(id) = self
+            .agent_config
+            .provider_id(Some(&self.agent_provider))
+            .map(str::to_owned)
+        else {
+            return;
+        };
+        let Some(provider) = self
+            .agent_config
+            .providers
+            .iter()
+            .find(|provider| provider.id == id)
+            .cloned()
+        else {
+            return;
+        };
+        self.models.loading = Some(id.clone());
+        self.models.error = None;
+        let sender = self.message_tx.clone();
+        self.handle.spawn(async move {
+            let found = match ProviderClient::connect(provider).await {
+                Ok(client) => client.models().await,
+                Err(error) => Err(error),
+            }
+            .map_err(|error: AgentError| error.to_string());
+            let _ = sender.send(AppMessage::Models(id, found));
+        });
+    }
+
+    /// A provider answered which models it offers. The form in the providers
+    /// dialog has its own scope.
+    pub(crate) fn models_found(&mut self, scope: &str, found: Result<Vec<String>, String>) {
+        if scope == crate::providers::FORM_SCOPE {
+            self.form_models_found(found);
+            return;
+        }
+        self.models.loading = None;
+        match found {
+            Ok(models) => {
+                self.models.by_provider.insert(scope.to_owned(), models);
+                self.models.error = None;
+                self.status = "Loaded the available models".into();
+            }
+            Err(error) => self.models.error = Some(error),
+        }
+    }
+
+    /// The model a question goes to, with a picker for the models the
+    /// provider lists. Choosing another model takes effect from the next
+    /// question on.
+    fn model_bar(&mut self, ui: &mut Ui) {
+        let colors = palette(self.settings.theme);
+        let Some(id) = self
+            .agent_config
+            .provider_id(Some(&self.agent_provider))
+            .map(str::to_owned)
+        else {
+            return;
+        };
+        let Some(default_model) = self
+            .agent_config
+            .providers
+            .iter()
+            .find(|provider| provider.id == id)
+            .map(|provider| provider.model.clone())
+        else {
+            return;
+        };
+        let chosen = self
+            .settings
+            .ai_models
+            .get(&id)
+            .cloned()
+            .unwrap_or_else(|| default_model.clone());
+        let known = self
+            .models
+            .by_provider
+            .get(&id)
+            .cloned()
+            .unwrap_or_default();
+        let loading = self.models.loading.as_deref() == Some(id.as_str());
+        let mut changed = false;
+        let mut fetch = false;
+        Frame::new()
+            .inner_margin(Margin::symmetric(SPACE_MD as i8, SPACE_XS as i8))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = SPACE_XS;
+                    ui.label(RichText::new("Model").size(TEXT_META).color(colors.muted));
+                    let mut selection = chosen.clone();
+                    let width = (ui.available_width() - 62.0).max(120.0);
+                    combo("agent-model")
+                        .width(width)
+                        .selected_text(RichText::new(&chosen).font(FontId::monospace(TEXT_SMALL)))
+                        .show_ui(ui, |ui| {
+                            if !known.contains(&default_model) {
+                                ui.selectable_value(
+                                    &mut selection,
+                                    default_model.clone(),
+                                    format!("{default_model}  (provider default)"),
+                                );
+                            }
+                            for model in &known {
+                                ui.selectable_value(&mut selection, model.clone(), model.clone());
+                            }
+                        })
+                        .response
+                        .on_disabled_hover_text("Load models to pick another");
+                    if selection != chosen {
+                        if selection == default_model {
+                            self.settings.ai_models.remove(&id);
+                        } else {
+                            self.settings.ai_models.insert(id.clone(), selection);
+                        }
+                        changed = true;
+                    }
+                    if icon_button(
+                        ui,
+                        Icon::Refresh,
+                        false,
+                        "Ask this provider which models it offers",
+                    )
+                    .clicked()
+                    {
+                        fetch = true;
+                    }
+                    if loading {
+                        ui.add(egui::Spinner::new().size(12.0).color(colors.muted));
+                    }
+                });
+                if let Some(error) = self.models.error.as_ref().filter(|_| !loading) {
+                    ui.label(
+                        RichText::new("Could not load the model list")
+                            .size(TEXT_META)
+                            .color(colors.muted),
+                    )
+                    .on_hover_text(error.clone());
+                }
+            });
+        if changed {
+            self.persist_preferences();
+        }
+        if fetch {
+            self.fetch_models();
+        }
+    }
+
     pub(crate) fn agent_starters(&mut self, ui: &mut Ui) {
-        ui.horizontal_wrapped(|ui|{
- for (label,mode,prompt) in [
- ("Explain",AgentMode::Ask,"Explain my sketch, its wiring and the first thing I should check."),
- ("Review edits",AgentMode::Edit,"Review this project for timing and memory issues. Propose a small patch I can review."),
- ("Build & fix",AgentMode::Agent,"Check setup, compile this project, fix any errors and compile again. Summarize changes and memory use."),
- ("Diagnose",AgentMode::Ask,"Use debug_context to review the latest build, diagnostics and pin conflicts alongside the serial output in context. Distinguish observed evidence from hypotheses and suggest one check at a time."),
- ("Debug AVR",AgentMode::Agent,"Compile for the selected AVR board, start debug_avr, run for 32000000 cycles, inspect serial and pins, and explain any unexpected behavior."),
- ("Test",AgentMode::Agent,"Inspect the project and run its tests without uploading. For Arduino verify the build and test expected serial behavior on a supported AVR simulator. For PlatformIO list and build tests. Distinguish building from executing."),
- ("Find a library",AgentMode::Ask,"Find relevant installed examples and recommend a library for this sketch. Explain any extra wiring.") ]{
- if ui.button(label).clicked(){self.ask_assistant(mode,prompt);}
- }
- });
+        ui.spacing_mut().item_spacing.y = SPACE_XS;
+        Frame::new()
+            .inner_margin(Margin::symmetric(SPACE_MD as i8, SPACE_SM as i8))
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(SPACE_XS, SPACE_XS);
+                    for (label, mode, prompt) in [
+                        ("Explain", AgentMode::Ask, "Explain my sketch, its wiring and the first thing I should check."),
+                        ("Review edits", AgentMode::Edit, "Review this project for timing and memory issues. Propose a small patch I can review."),
+                        ("Build & fix", AgentMode::Agent, "Check setup, compile this project, fix any errors and compile again. Summarize changes and memory use."),
+                        ("Diagnose", AgentMode::Ask, "Use debug_context to review the latest build, diagnostics and pin conflicts alongside the serial output in context. Distinguish observed evidence from hypotheses and suggest one check at a time."),
+                        ("Debug AVR", AgentMode::Agent, "Compile for the selected AVR board, start debug_avr, run for 32000000 cycles, inspect serial and pins, and explain any unexpected behavior."),
+                        ("Test", AgentMode::Agent, "Inspect the project and run its tests without uploading. For Arduino verify the build and test expected serial behavior on a supported AVR simulator. For PlatformIO list and build tests. Distinguish building from executing."),
+                        ("Find a library", AgentMode::Ask, "Find relevant installed examples and recommend a library for this sketch. Explain any extra wiring."),
+                    ] {
+                        if text_button(ui, label, ButtonKind::Secondary, !self.agent_busy)
+                            .clicked()
+                        {
+                            self.ask_assistant(mode, prompt);
+                        }
+                    }
+                });
+            });
     }
     pub(crate) fn show_agent(&mut self, ui: &mut Ui) {
         let colors = palette(self.settings.theme);
@@ -367,6 +604,12 @@ impl KilnApp {
                 let agreed = std::mem::take(&mut self.assistant.agreed);
                 self.assistant = self.assistant.restarted();
                 self.assistant.agreed = agreed;
+            }
+            if !self.assistant.turns.is_empty()
+                && icon_button(ui, Icon::Copy, false, "Copy the conversation as Markdown").clicked()
+            {
+                ui.ctx().copy_text(self.conversation_markdown());
+                self.status = "Copied the conversation".into();
             }
             if !providers.is_empty()
                 && !self.agent_busy
@@ -405,6 +648,7 @@ impl KilnApp {
             self.show_agent_setup(ui);
             return;
         }
+        self.model_bar(ui);
         egui::Panel::bottom("agent-composer")
             .resizable(false)
             .show_separator_line(false)
@@ -561,10 +805,23 @@ impl KilnApp {
                             ui.add(egui::Spinner::new().size(13.0).color(colors.accent));
                             hint(ui, "Working…");
                         });
-                    } else if !turn.answer.is_empty()
-                        && text_button(ui, "Copy answer", ButtonKind::Quiet, true).clicked()
-                    {
-                        ui.ctx().copy_text(turn.answer.clone());
+                    } else if !turn.answer.is_empty() {
+                        ui.horizontal(|ui| {
+                            if !turn.model.is_empty() {
+                                ui.label(
+                                    RichText::new(&turn.model)
+                                        .font(FontId::monospace(TEXT_META))
+                                        .color(colors.muted),
+                                )
+                                .on_hover_text("The provider and model that answered");
+                            }
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if text_button(ui, "Copy answer", ButtonKind::Quiet, true).clicked()
+                                {
+                                    ui.ctx().copy_text(turn.answer.clone());
+                                }
+                            });
+                        });
                     }
                     ui.add_space(SPACE_SM);
                 }

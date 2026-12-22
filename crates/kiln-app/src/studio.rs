@@ -1,8 +1,10 @@
 use crate::{
     app::{Activity, ConsoleTab, KilnApp},
+    components::{action_button, text_button, ButtonKind},
     firmware::Profile,
+    icons::Icon,
     lab::Lab,
-    theme::palette,
+    theme::{palette, SPACE_SM},
     transport::Network,
 };
 use egui::{RichText, Ui};
@@ -55,10 +57,10 @@ pub struct Studio {
     pub version: String,
     pub selected_bin: String,
     pub confirm: bool,
-    pub scan: Option<Instant>,
     pub notice: String,
     dirty: Option<Instant>,
 }
+
 use kiln_serial::identity::{identity, unique};
 impl Studio {
     pub fn load(root: &Path, settings: &Path) -> Self {
@@ -118,8 +120,21 @@ impl Studio {
         self.dirty = Some(Instant::now());
     }
     pub fn matches_port(&self, ports: &[SerialPortInfo], port: &str) -> bool {
-        self.cfg.selected.is_empty()
-            || unique(ports, &self.cfg.selected).is_some_and(|p| p.name == port)
+        ports.iter().any(|p| p.name == port)
+            && (self.cfg.selected.is_empty()
+                || unique(ports, &self.cfg.selected).is_some_and(|p| p.name == port))
+    }
+    pub fn target_present(&self, ports: &[SerialPortInfo], port: &str) -> bool {
+        if port.is_empty() {
+            return false;
+        }
+        if self.cfg.selected.is_empty() {
+            ports.iter().any(|p| p.name == port)
+        } else {
+            ports
+                .iter()
+                .any(|p| identity(p).as_deref() == Some(self.cfg.selected.as_str()))
+        }
     }
 }
 impl Drop for Studio {
@@ -159,14 +174,6 @@ impl KilnApp {
             return;
         }
         if self.studio.open || !self.studio.cfg.selected.is_empty() {
-            if self
-                .studio
-                .scan
-                .is_none_or(|t| t.elapsed() > Duration::from_secs(3))
-            {
-                self.studio.scan = Some(Instant::now());
-                self.refresh_ports();
-            }
             ctx.request_repaint_after(Duration::from_millis(500));
         }
         self.network_tick(ctx);
@@ -214,7 +221,8 @@ impl KilnApp {
             ui.separator();
             if !self.studio.notice.is_empty() {
                 ui.horizontal_wrapped(|ui| {
-                    if ui.small_button("Dismiss").clicked() {
+                    ui.spacing_mut().item_spacing.x = SPACE_SM;
+                    if text_button(ui, "Dismiss", ButtonKind::Quiet, true).clicked() {
                         self.studio.notice.clear();
                     }
                     ui.label(&self.studio.notice);
@@ -222,11 +230,12 @@ impl KilnApp {
             }
             if !self.studio.ops.result.is_empty() {
                 ui.horizontal_wrapped(|ui| {
-                    ui.strong("Last operation");
-                    if ui.small_button("Copy report").clicked() {
+                    ui.spacing_mut().item_spacing.x = SPACE_SM;
+                    ui.label(RichText::new("Last operation").color(colors.text));
+                    if text_button(ui, "Copy report", ButtonKind::Quiet, true).clicked() {
                         ui.ctx().copy_text(self.studio.ops.result.clone());
                     }
-                    if ui.small_button("Dismiss report").clicked() {
+                    if text_button(ui, "Dismiss", ButtonKind::Quiet, true).clicked() {
                         self.studio.ops.result.clear();
                     }
                 });
@@ -278,24 +287,65 @@ impl KilnApp {
         let colors = palette(self.settings.theme);
         let idle = !self.busy && !self.agent_busy && !self.packages.running;
         ui.horizontal_wrapped(|ui| {
-            if ui.button("Check setup").clicked() {
+            ui.spacing_mut().item_spacing = egui::vec2(SPACE_SM, SPACE_SM);
+            if action_button(
+                ui,
+                "Check setup",
+                Some(Icon::Check),
+                ButtonKind::Secondary,
+                idle,
+            )
+            .clicked()
+            {
                 self.run_checks();
             }
-            if ui.button("Boards & ports").clicked() {
-                self.activity = Activity::Boards;
-                self.sidebar_open = true;
+            if action_button(
+                ui,
+                "Boards & ports",
+                Some(Icon::Boards),
+                ButtonKind::Secondary,
+                true,
+            )
+            .clicked()
+            {
+                self.show_activity(Activity::Boards);
                 self.refresh_boards();
             }
-            if ui.button("Examples").clicked() {
+            if action_button(
+                ui,
+                "Examples",
+                Some(Icon::Libraries),
+                ButtonKind::Secondary,
+                true,
+            )
+            .clicked()
+            {
                 self.open_examples();
             }
-            if ui.button("Packages").clicked() {
+            if action_button(
+                ui,
+                "Packages",
+                Some(Icon::Packages),
+                ButtonKind::Secondary,
+                true,
+            )
+            .clicked()
+            {
                 self.open_packages();
             }
-            if ui.button("Preferences").clicked() {
+            if action_button(
+                ui,
+                "Preferences",
+                Some(Icon::Settings),
+                ButtonKind::Secondary,
+                true,
+            )
+            .clicked()
+            {
                 self.open_settings();
             }
-            if ui.button("Refresh").clicked() {
+            if action_button(ui, "Refresh", Some(Icon::Refresh), ButtonKind::Quiet, true).clicked()
+            {
                 self.refresh_ports();
             }
         });
@@ -338,10 +388,12 @@ impl KilnApp {
                         ui.monospace(&p.name);
 
                         if self.second.owns(&p.name) {
-                            ui.label("Board B");
+                            ui.label("Second board");
                         } else if selected && self.studio.matches_port(&self.ports, &p.name) {
                             ui.label(if self.monitoring() { "Monitoring" } else { "Selected" });
-                        } else if ui.add_enabled(idle && !self.monitoring(), egui::Button::new("Select")).clicked() {
+                        } else if text_button(ui, "Select", ButtonKind::Secondary, idle && !self.monitoring())
+                            .clicked()
+                        {
                             self.select_port(p.name.clone());
                         }
                     });
@@ -351,7 +403,9 @@ impl KilnApp {
                             ui.horizontal_wrapped(|ui| {
                                 ui.add(egui::TextEdit::singleline(&mut self.studio.alias).desired_width(150.).hint_text("Device nickname"));
 
-                                if ui.button("Remember").clicked() {
+                                if text_button(ui, "Remember", ButtonKind::Secondary, true)
+                                    .clicked()
+                                {
                                     self.studio.cfg.selected = key.clone();
                                     let alias = std::mem::take(&mut self.studio.alias);
                                     self.studio.cfg.names.insert(key.clone(), if alias.trim().is_empty() { p.name.clone() } else { alias });
@@ -371,7 +425,7 @@ impl KilnApp {
                 } else {
                     ui.weak(format!("{name} · Offline or ambiguous"));
                 }
-                if ui.small_button("Forget").clicked() {
+                if text_button(ui, "Forget", ButtonKind::Quiet, true).clicked() {
                     self.studio.cfg.names.remove(&key);
                     if key == self.studio.cfg.selected {
                         self.studio.cfg.selected.clear();
@@ -386,14 +440,8 @@ impl KilnApp {
             "Verify the current target or open Builds to check a set of boards.",
         );
         ui.horizontal_wrapped(|ui| {
-            if crate::components::action_button(
-                ui,
-                "Verify",
-                None,
-                crate::components::ButtonKind::Primary,
-                idle,
-            )
-            .clicked()
+            if crate::components::action_button(ui, "Verify", None, ButtonKind::Primary, idle)
+                .clicked()
             {
                 self.run_build(false);
             }
@@ -418,7 +466,7 @@ impl KilnApp {
                 ("Tests", ConsoleTab::Tests),
                 ("History", ConsoleTab::History),
             ] {
-                if ui.button(label).clicked() {
+                if text_button(ui, label, ButtonKind::Secondary, true).clicked() {
                     self.open_dock(tab);
                 }
             }
@@ -492,6 +540,52 @@ fn usb_match_is_unique() {
     let key = identity(&make("COM1")).unwrap();
     assert_eq!(unique(&[make("COM8")], &key).unwrap().name, "COM8");
     assert!(unique(&[make("COM8"), make("COM9")], &key).is_none());
+}
+
+#[test]
+fn manual_port_must_still_be_present() {
+    let port = SerialPortInfo {
+        name: "COM20".into(),
+        vid: None,
+        pid: None,
+        serial_number: None,
+        description: None,
+    };
+    let studio = Studio::default();
+    assert!(studio.matches_port(std::slice::from_ref(&port), "COM20"));
+    assert!(!studio.matches_port(&[], "COM20"));
+}
+
+#[test]
+fn remembered_port_follows_only_a_unique_usb_identity() {
+    let make = |name: &str| SerialPortInfo {
+        name: name.into(),
+        vid: Some(0x303a),
+        pid: Some(0x1001),
+        serial_number: Some("board".into()),
+        description: None,
+    };
+    let mut studio = Studio::default();
+    studio.cfg.selected = identity(&make("COM20")).unwrap();
+    assert!(studio.matches_port(&[make("COM21")], "COM21"));
+    assert!(!studio.matches_port(&[make("COM21")], "COM20"));
+    assert!(!studio.matches_port(&[make("COM21"), make("COM22")], "COM21"));
+}
+
+#[test]
+fn target_presence_tracks_identity_across_port_changes() {
+    let make = |name: &str| SerialPortInfo {
+        name: name.into(),
+        vid: Some(0x303a),
+        pid: Some(0x1001),
+        serial_number: Some("board".into()),
+        description: None,
+    };
+    let mut studio = Studio::default();
+    studio.cfg.selected = identity(&make("COM20")).unwrap();
+    assert!(!studio.target_present(&[], "COM20"));
+    assert!(studio.target_present(&[make("COM21")], "COM20"));
+    assert!(studio.target_present(&[make("COM21"), make("COM22")], "COM20"));
 }
 
 #[test]
