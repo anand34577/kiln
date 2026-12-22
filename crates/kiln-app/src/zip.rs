@@ -68,7 +68,7 @@ pub(crate) fn members(archive: &[u8]) -> Result<Vec<Member>, String> {
 /// most 64 kB of comment after it.
 fn end_of_directory(archive: &[u8]) -> Result<(u16, usize), String> {
     let back = archive.len().min(66_000);
-    for at in (22..=back).rev() {
+    for at in 22..=back {
         let start = archive.len() - at;
         if u32le(archive, start).is_ok_and(|sig| sig == END) {
             let count = u16le(archive, start + 10)?;
@@ -205,6 +205,20 @@ mod tests {
             let found = find(&members, "clangd").unwrap();
             assert_eq!(extract(&zip, found).unwrap(), b"binary bytes");
         }
+    }
+
+    #[test]
+    fn the_last_end_record_wins_over_an_earlier_signature() {
+        let zip = archive("a", b"b", false);
+        let split = zip.len() - 22;
+        let mut decoy = zip[..split].to_vec();
+        decoy.extend_from_slice(&END.to_le_bytes());
+        decoy.extend_from_slice(&[0; 18]);
+        decoy.extend_from_slice(&zip[split..]);
+
+        let members = members(&decoy).unwrap();
+        assert_eq!(members.len(), 1);
+        assert_eq!(members[0].name, "a");
     }
 
     #[test]

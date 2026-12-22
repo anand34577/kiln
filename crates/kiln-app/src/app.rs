@@ -922,16 +922,16 @@ impl KilnApp {
             self.review_python();
             return;
         }
+        if upload && self.selected_port.trim().is_empty() {
+            self.error = Some("Choose the port your board is on before uploading.".into());
+            return;
+        }
         if upload && !self.studio.matches_port(&self.ports, &self.selected_port) {
             self.error = Some(
                 "The selected port is offline or the remembered device is ambiguous. Choose a connected port and try again."
                     .into(),
             );
             self.refresh_ports();
-            return;
-        }
-        if upload && self.selected_port.trim().is_empty() {
-            self.error = Some("Choose the port your board is on before uploading.".into());
             return;
         }
         if let Err(error) = self.save_changes() {
