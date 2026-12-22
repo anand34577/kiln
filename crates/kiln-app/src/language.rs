@@ -124,6 +124,13 @@ impl KilnApp {
 
     /// Start the server when it can help, and keep it up to date.
     pub(crate) fn tick_language(&mut self, context: &egui::Context) {
+        if self
+            .project
+            .as_ref()
+            .is_some_and(|p| p.kind() == kiln_project::ProjectKind::MicroPython)
+        {
+            return;
+        }
         let target = self.current_target().ok();
         let running = !matches!(self.language.phase, Phase::Off | Phase::Failed(_));
         let moved = self.language.target.is_some() && self.language.target != target;

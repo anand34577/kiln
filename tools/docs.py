@@ -33,6 +33,7 @@ PAGES = [
     ("build", "Build and upload", ROOT / "docs/wiki/Building-and-Uploading.md", "Building-and-Uploading"),
     ("debug", "Debugging", ROOT / "docs/wiki/Debugging.md", "Debugging"),
     ("measure", "Memory and serial", ROOT / "docs/wiki/Memory-Serial-and-Plot.md", "Memory-Serial-and-Plot"),
+    ("workbench", "Device workflows", ROOT / "docs" / "WORKBENCH.md", "Device-workflows"),
     ("help", "Troubleshooting", ROOT / "docs/wiki/Troubleshooting.md", "Troubleshooting"),
     ("changes", "Changelog", ROOT / "docs/wiki/Changelog.md", "Changelog"),
     ("quick-start", "Quick start", ROOT / "docs" / "quick-start.md", "Quick-start"),

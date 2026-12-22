@@ -61,17 +61,29 @@ contains `.kiln`, `.pio`, `.git` or `kiln_secrets.h`.
 
 ## Automated publishing
 
+For a hardware-free release check, run the [developer checks](DEVELOPING.md)
+and `python tools/check-esp32.py target/release/kiln.exe` with the pinned
+ESP32 core installed. The full sweep builds eleven targets and checks for
+nonempty ELF and application images. Use `target/release/kiln` on Unix.
+Record physical upload, boot and recovery results separately.
+
+On the pushed branch run `gh workflow run release.yml --ref BRANCH`.
+Identify runs with `gh run list --branch BRANCH` and follow each with
+`gh run watch RUN_ID --exit-status`. Check both push and pull request
+events. After merging, verify the default branch checks and documentation
+deployment, then tag the tested merge commit.
+
 Commit and push the workspace, including `Cargo.lock`, examples, packaging scripts, `docs` and
 the workflow files. Branch pushes and pull requests run CI. A `v*` tag runs the release
 workflow and must match the `kiln-app` version exactly.
 
 ```sh
-git tag -a v0.6.0 -m "Kiln 0.6.0"
-git push origin v0.6.0
+git tag -a v0.7.0 -m "Kiln 0.7.0"
+git push origin v0.7.0
 ```
 
 **Pushing the tag publishes automatically after verification.** There is no manual publish step.
-Versions with a suffix like `v0.6.0-rc.1` publish as prereleases without replacing the latest
+Versions with a suffix like `v0.7.0-rc.1` publish as prereleases without replacing the latest
 stable download. Keep published tags immutable: for a fix, raise the version and tag again.
 
 The packages go onto a draft release rather than into the workflow's artifact storage. Release
@@ -104,6 +116,12 @@ Windows job additionally installs and uninstalls the installer under a throwaway
 The built-in `GITHUB_TOKEN` is sufficient when repository and organization policies permit
 release creation. Restrict creation of `v*` tags with a repository ruleset. No personal token or
 separate upload server is needed.
+
+After publication, compare the tag commit with the tested merge and check
+`gh release view v0.7.0 --json isDraft,isPrerelease,url,assets`. Verify that
+the public `latest.json` names the same version, that every download URL
+resolves to a published asset and that each digest agrees with
+`SHA256SUMS`. Check the published guide and Wiki for the new version.
 
 ## Build an offline ESP32 package
 

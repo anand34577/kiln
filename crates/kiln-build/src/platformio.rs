@@ -11,6 +11,9 @@ use crate::{
     DiscoveredPort, ProcessResult, Result, Target, UploadRequest,
 };
 
+mod recovery;
+pub use recovery::RecoveryRecipe;
+
 /// PlatformIO Core adapter. Python and PlatformIO remain external prerequisites.
 #[derive(Clone, Debug)]
 pub struct PlatformIoBackend {
@@ -77,7 +80,9 @@ impl PlatformIoBackend {
 
     async fn build_inner(&self, request: BuildRequest, job: JobHandle) -> Result<BuildResult> {
         self.ensure_package_installs_allowed()?;
+        let _guard = crate::backend::project_lock(&request.project_root)?;
         let environment = environment(&request.target)?;
+        let config = std::fs::read(request.project_root.join("platformio.ini"))?;
         let debug_dir = request.project_root.join(".pio").join("kiln-debug");
         let result_dir = if request.optimize_for_debug {
             debug_dir.join(&environment)
@@ -122,29 +127,72 @@ impl PlatformIoBackend {
         if request.verbose {
             command = command.arg("--verbose");
         }
+        let _lease = request
+            .port
+            .as_deref()
+            .filter(|_| request.upload)
+            .map(kiln_serial::identity::reserve)
+            .transpose()
+            .map_err(|e| BuildError::InvalidRequest(e.to_string()))?;
         if request.upload {
+            kiln_serial::identity::confirm(
+                request.port.as_deref().unwrap_or_default(),
+                request.usb_id.as_deref(),
+            )
+            .map_err(|e| BuildError::InvalidRequest(e.to_string()))?;
             command = command.arg("--target").arg("upload");
             if let Some(port) = &request.port {
                 command = command.arg("--upload-port").arg(port);
             }
         }
         let process = run_streaming(&command, Some(job.clone()), job.cancellation()).await?;
+        if process.success && std::fs::read(request.project_root.join("platformio.ini"))? != config
+        {
+            return Err(BuildError::InvalidRequest("platformio.ini changed while the command ran. Check the device if uploading. Verify again before archiving.".into()));
+        }
         Ok(result_from_process(process, result_dir))
+    }
+
+    fn recovery_command(&self, root: &Path, env: &str) -> CommandSpec {
+        self.command("run", root)
+            .cwd(root)
+            .env("PLATFORMIO_BUILD_DIR", path_arg(&root.join(".pio/build")))
+            .args([
+                "--environment",
+                env,
+                "--disable-auto-clean",
+                "--target",
+                "nobuild",
+            ])
     }
 
     async fn upload_inner(&self, request: UploadRequest, job: JobHandle) -> Result<BuildResult> {
         self.ensure_package_installs_allowed()?;
-        let environment = environment(&request.target)?;
-        let result_dir = platformio_build_dir(&request.project_root, &environment);
-        let mut command = self
-            .command("run", &request.project_root)
-            .arg("--environment")
-            .arg(environment)
-            .arg("--target")
-            .arg("upload");
-        if let Some(port) = &request.port {
-            command = command.arg("--upload-port").arg(port);
+        let _lock = crate::backend::project_lock(&request.project_root)?;
+        let env = environment(&request.target)?;
+        let recipe = RecoveryRecipe::read(&request.project_root, &env)?;
+        if request.recipe.as_ref() != Some(&recipe) {
+            return Err(BuildError::InvalidRequest(
+                "PlatformIO configuration changed. Inspect the release again.".into(),
+            ));
         }
+        let port = request
+            .port
+            .as_deref()
+            .filter(|p| !p.is_empty())
+            .ok_or_else(|| BuildError::InvalidRequest("Choose an upload port".into()))?;
+        let isolated = tempfile::tempdir()?;
+        let result_dir = recipe.stage(isolated.path(), &request.build_dir)?;
+        let mut command = self.recovery_command(isolated.path(), &env).args([
+            "--target",
+            "upload",
+            "--upload-port",
+            port,
+        ]);
+        let _lease = kiln_serial::identity::reserve(port)
+            .map_err(|e| BuildError::InvalidRequest(e.to_string()))?;
+        kiln_serial::identity::confirm(port, request.usb_id.as_deref())
+            .map_err(|e| BuildError::InvalidRequest(e.to_string()))?;
         if request.verbose {
             command = command.arg("--verbose");
         }
@@ -195,6 +243,7 @@ impl BuildBackend for PlatformIoBackend {
 
     async fn clean(&self, project: &Project, target: &Target) -> Result<()> {
         self.ensure_package_installs_allowed()?;
+        let _lock = crate::backend::project_lock(project.root())?;
         let environment = environment(target)?;
         let command = self
             .command("run", project.root())
@@ -212,6 +261,7 @@ impl BuildBackend for PlatformIoBackend {
 
     async fn compile_db(&self, request: &BuildRequest) -> Result<CompileDatabase> {
         self.ensure_package_installs_allowed()?;
+        let _lock = crate::backend::project_lock(&request.project_root)?;
         let environment = environment(&request.target)?;
         let command = CommandSpec::new(&self.pio)
             .args(["project", "metadata", "--json-output", "--project-dir"])
@@ -266,7 +316,13 @@ fn environment(target: &Target) -> Result<String> {
     target
         .environment
         .clone()
-        .filter(|environment| !environment.trim().is_empty())
+        .filter(|name| {
+            !name.is_empty()
+                && !name.starts_with(['-', '.'])
+                && name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+        })
         .ok_or_else(|| BuildError::InvalidRequest("select a PlatformIO environment".into()))
 }
 
@@ -320,6 +376,14 @@ mod tests {
         let database = backend.compile_db(&request).await.unwrap();
         assert!(database.compilers[0].is_file(), "{database:?}");
         println!("{}", database.folder.display());
+    }
+
+    #[test]
+    fn environment_must_be_a_single_directory_name() {
+        for name in ["", "..", "../other", "x/y", r"c:\out", "--target"] {
+            assert!(environment(&Target::platformio(name)).is_err());
+        }
+        assert!(environment(&Target::platformio("uno-2.0_debug")).is_ok());
     }
 
     #[test]

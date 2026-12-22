@@ -199,6 +199,15 @@ impl AgentService {
                         .map_err(|error| error.to_string()),
                     None => match registry.call(&call.name, call.arguments.clone()).await {
                         // Leave it pending; the user decides.
+                        Err(ToolError::ApprovalRequired(_)) if call.name == "upload" => {
+                            match registry.upload_plan(&call.arguments).await {
+                                Ok(plan) => {
+                                    run.pending[0].arguments = plan;
+                                    return Ok(run);
+                                }
+                                Err(error) => Err(error.to_string()),
+                            }
+                        }
                         Err(ToolError::ApprovalRequired(_)) => return Ok(run),
                         other => other.map_err(|error| error.to_string()),
                     },
@@ -208,7 +217,9 @@ impl AgentService {
                     step: run.steps,
                     tool: call.name.clone(),
                     subject: subject(&call),
-                    success: outcome.is_ok(),
+                    success: outcome
+                        .as_ref()
+                        .is_ok_and(|v| v.get("success").and_then(|s| s.as_bool()) != Some(false)),
                     output: outcome.as_ref().ok().cloned(),
                     error: outcome.as_ref().err().cloned(),
                 });
@@ -315,7 +326,7 @@ fn system_prompt(mode: AgentMode, native_tools: bool) -> String {
             "Make the change with edit_file, write_file or create_file. Read a file before you edit it. Your edits are proposals: nothing is written until the user has reviewed and accepted them, so never claim that a change was applied. Finish with a short summary of what you propose and why."
         }
         AgentMode::Agent => {
-            "Work step by step using the available tools. Keep changes inside the workspace. After changing code, compile and read the diagnostics; after changing pins, run check_pins. Use board_catalog, board_options, list_examples and library_search for setup. Use verify_matrix for multiple targets, test_project for test suites, and debug_avr after compiling a compatible AVR sketch to inspect behavior or assert serial output. Report failures accurately. Package installs, tests, uploading, writing to serial and deleting files pause for the user's approval, so call those tools only when the task needs them."
+            "Work step by step using the available tools. Keep changes inside the workspace. After changing code, compile and read the diagnostics; after changing pins, run check_pins. Use bench_profile, component_catalog, board_catalog, board_options, list_examples and library_search for setup. Use debug_context and esp_report for diagnosis. For MicroPython, compile checks host syntax and upload replaces main.py. Use serial_suite for ordered messages. Use verify_matrix for multiple targets, test_project for test suites, and debug_avr after compiling a compatible AVR sketch to inspect behavior or assert serial output. Before uploading, check list_ports and confirm the board and port. For a hardware check, use serial_open at the sketch baud rate, then serial_read with expect and a timeout. Check success, matched and monitor_error. Report failures accurately. Package installs, tests, uploading, writing to serial and deleting files pause for the user's approval, so call those tools only when the task needs them."
         }
     };
     let mut prompt = format!(
@@ -445,6 +456,78 @@ mod tests {
             pending: Vec::new(),
             steps: 0,
         }
+    }
+
+    #[tokio::test]
+    async fn python_approval_is_bound_to_the_reviewed_modules() {
+        for approve in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path();
+            std::fs::write(root.join("main.py"), "import sensor").unwrap();
+            std::fs::write(root.join("sensor.py"), "pass").unwrap();
+            let registry = ToolRegistry::new(
+                Project::open(root).unwrap(),
+                &Settings::default(),
+                JobManager::new(EventBus::default()),
+                PortArbiter::new(SerialService::default()),
+                ApprovalPolicy::default(),
+            );
+            let service = AgentService::new(AgentConfig::default(), registry);
+            let script = Script(
+                Mutex::new(vec![
+                    calling(&[
+                        ("micropython_plan", json!({})),
+                        ("upload", json!({"port":"unavailable"})),
+                    ]),
+                    ChatMessage::assistant("Stopped."),
+                ]),
+                Mutex::default(),
+            );
+            let run = service
+                .advance(&script, true, start(AgentMode::Agent), None)
+                .await
+                .unwrap();
+            assert!(run.events[0].success);
+            let args = &run.pending[0].arguments;
+            assert_eq!(args["files"][0]["path"], "sensor.py");
+            assert_eq!(args["files"][1]["path"], "main.py");
+            assert_eq!(args["sha256"].as_str().unwrap().len(), 64);
+            std::fs::write(root.join("sensor.py"), "changed = True").unwrap();
+            let run = service
+                .advance(&script, true, run, Some(approve))
+                .await
+                .unwrap();
+            assert!(!run.events[1].success);
+            assert!(run.pending.is_empty());
+            assert_eq!(run.content, "Stopped.");
+        }
+    }
+
+    #[tokio::test]
+    async fn approval_binds_the_board_and_port_selected_by_the_agent() {
+        let directory = tempfile::tempdir().unwrap();
+        let service = service(directory.path());
+        let script = Script(
+            Mutex::new(vec![calling(&[
+                ("select_board", json!({"fqbn":"arduino:avr:nano"})),
+                ("select_port", json!({"port":"COM22"})),
+                ("upload", json!({"verify":true})),
+            ])]),
+            Mutex::default(),
+        );
+        let run = service
+            .advance(&script, true, start(AgentMode::Agent), None)
+            .await
+            .unwrap();
+        service
+            .registry()
+            .call("select_port", json!({"port":"COM99"}))
+            .await
+            .unwrap();
+        assert_eq!(
+            run.pending[0].arguments,
+            json!({"fqbn":"arduino:avr:nano","port":"COM22","verify":true,"clean":false,"verbose":false})
+        );
     }
 
     #[tokio::test]

@@ -130,18 +130,24 @@ impl ToolRegistry {
         for id in targets {
             let args = Map::from_iter([(field.to_string(), json!(id))]);
             let result = self.compile(&args).await;
-            rows.push(match result{
- Ok(v)=>json!({"target":id,"success":v["success"],"size":v["size"],"diagnostics":v["diagnostics"]}),
- Err(e)=>json!({"target":id,"success":false,"error":e.to_string()})
- });
+            rows.push(match result {
+                Ok(v) => {
+                    let mut row = json!({"target":id,"success":v["success"],"size":v["size"],"diagnostics":v["diagnostics"],"duration_ms":v["duration_ms"]});
+                    if v["success"] == false {
+                        row["output"] = json!(log_excerpt(v["output"].as_str().unwrap_or_default(), 2048));
+                    }
+                    row
+                }
+                Err(e) => json!({"target":id,"success":false,"error":e.to_string()}),
+            });
         }
-        Ok(json!({"builds":rows}))
+        Ok(json!({"success": rows.iter().all(|row| row["success"] == true), "builds":rows}))
     }
     pub(super) async fn test_project(&self, a: &Args) -> Reply {
         let action = required_string(a, "action")?;
-        if self.project.kind() == ProjectKind::Arduino {
+        if self.project.kind() != ProjectKind::PlatformIo {
             if action != "build" {
-                return Err(invalid("Arduino supports build checks. Use debug_avr with expect after compiling for a behavior test."));
+                return Err(invalid("Use build for a compile or syntax check. Use debug_avr for supported AVR firmware."));
             }
             return self.compile(a).await;
         }
@@ -153,6 +159,7 @@ impl ToolRegistry {
         let mut cmd = CommandSpec::new(&self.settings.platformio)
             .cwd(self.project.root())
             .args(["test", "-e", &target.id]);
+        let _lease;
         cmd = match action.as_str() {
             "list" => cmd.arg("--list-tests"),
             "build" => cmd.args(["--without-uploading", "--without-testing"]),
@@ -163,6 +170,9 @@ impl ToolRegistry {
                         "Provide a port and close its monitor before testing",
                     ));
                 }
+                let key = self.expected_device(&port, a)?;
+                _lease = kiln_serial::identity::reserve(&port)?;
+                kiln_serial::identity::confirm(&port, key.as_deref())?;
                 cmd.args(["--upload-port", &port, "--test-port", &port])
             }
             _ => return Err(invalid("Choose list, build or run")),
@@ -170,11 +180,12 @@ impl ToolRegistry {
         if let Some(f) = optional_string(a, "filter")? {
             cmd = cmd.arg("--filter").arg(f);
         }
+        let _guard = kiln_build::backend::project_lock(self.project.root())?;
         let r = tokio::time::timeout(Duration::from_secs(600), run_capture(&cmd))
             .await
             .map_err(|_| invalid("Test timed out"))??;
         Ok(
-            json!({"success":r.success,"action":action,"environment":target.id,"output":truncate(&r.output,MAX_LOG_CHARS)}),
+            json!({"success":r.success,"action":action,"environment":target.id,"output":log_excerpt(&r.output,MAX_LOG_CHARS)}),
         )
     }
     pub(super) async fn debug_avr(&self, a: &Args) -> Reply {
@@ -238,7 +249,7 @@ impl ToolRegistry {
  let pins:Vec<_>=(0..cpu.chip.pin_count()).filter_map(|n|{let (out,high)=cpu.pin(n);out.then(||json!({"pin":n,"high":high}))}).collect();
  let registers:Vec<_>=(0..32).map(|i|cpu.peek(i)).collect();
  let output=std::mem::take(&mut cpu.sent);
- Ok(json!({"chip":cpu.chip.name,"pc":cpu.program_counter(),"stack":cpu.stack(),"cycles":cpu.cycles,"reason":reason,"matched":expect.map(|_|reason=="matched"),"serial":String::from_utf8_lossy(&output),"outputs":pins,"registers":registers}))
+ Ok(json!({"success":expect.is_none() || reason=="matched","chip":cpu.chip.name,"pc":cpu.program_counter(),"stack":cpu.stack(),"cycles":cpu.cycles,"reason":reason,"matched":expect.map(|_|reason=="matched"),"serial":String::from_utf8_lossy(&output),"outputs":pins,"registers":registers}))
  }).await.map_err(|e|ToolError::Internal(e.to_string()))?
     }
 }

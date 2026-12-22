@@ -1,6 +1,7 @@
 //! Serial port sessions, port arbitration and Arduino-compatible plot parsing.
 
 pub mod error;
+pub mod identity;
 pub mod plotter;
 pub mod service;
 

@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc, Arc, Mutex,
@@ -56,13 +56,66 @@ pub enum SerialEvent {
     Closed,
 }
 
+struct Inbox {
+    receiver: Receiver<SerialEvent>,
+    pending: VecDeque<u8>,
+}
+
+impl Inbox {
+    fn new(receiver: Receiver<SerialEvent>) -> Self {
+        Self {
+            receiver,
+            pending: VecDeque::new(),
+        }
+    }
+
+    // Keep the unused part of a USB packet ahead of subsequent events, even
+    // when the next reader is the desktop monitor.
+    fn take(
+        &mut self,
+        limit: usize,
+        previous: &[u8],
+        expect: Option<&[u8]>,
+    ) -> Option<SerialEvent> {
+        if self.pending.is_empty() {
+            match self.receiver.try_recv() {
+                Ok(SerialEvent::Data(data)) => self.pending = data.into(),
+                Ok(event) => return Some(event),
+                Err(TryRecvError::Disconnected) => return Some(SerialEvent::Closed),
+                Err(TryRecvError::Empty) => return None,
+            }
+        }
+        let mut count = limit.min(self.pending.len());
+        if let Some(pattern) = expect {
+            let prefix = &previous[previous.len().saturating_sub(pattern.len() - 1)..];
+            let mut window = prefix.to_vec();
+            window.extend(self.pending.iter().take(count));
+            if let Some(index) = window
+                .windows(pattern.len())
+                .position(|part| part == pattern)
+            {
+                count = index + pattern.len() - prefix.len();
+            }
+        }
+        Some(SerialEvent::Data(self.pending.drain(..count).collect()))
+    }
+}
+
+pub struct Capture {
+    pub completed: usize,
+    pub bytes: Vec<u8>,
+    pub reason: &'static str,
+}
+
 /// A running blocking serial worker with a small async-friendly event queue.
 pub struct SerialSession {
     port_name: String,
     baud_rate: u32,
     stop: Arc<AtomicBool>,
     writes: mpsc::SyncSender<Vec<u8>>,
-    events: Mutex<Receiver<SerialEvent>>,
+    // A timed read owns the stream until it completes or is cancelled.
+    reader: tokio::sync::Mutex<()>,
+    events: Mutex<Inbox>,
     worker: Mutex<Option<JoinHandle<()>>>,
 }
 
@@ -84,6 +137,7 @@ impl SerialSession {
                 "baud rate must be positive".into(),
             ));
         }
+        let lease = crate::identity::reserve(&port_name)?;
         let mut port = serialport::new(&port_name, baud_rate)
             .timeout(Duration::from_millis(100))
             .open()?;
@@ -102,13 +156,16 @@ impl SerialSession {
                     event_sender,
                     worker_port_name,
                 );
+                drop(port);
+                drop(lease);
             })?;
         Ok(Arc::new(Self {
             port_name,
             baud_rate,
             stop,
             writes,
-            events: Mutex::new(event_receiver),
+            reader: Default::default(),
+            events: Mutex::new(Inbox::new(event_receiver)),
             worker: Mutex::new(Some(worker)),
         }))
     }
@@ -133,11 +190,8 @@ impl SerialSession {
     }
 
     pub fn try_recv(&self) -> Option<SerialEvent> {
-        match self.events.lock().ok()?.try_recv() {
-            Ok(event) => Some(event),
-            Err(TryRecvError::Disconnected) => Some(SerialEvent::Closed),
-            Err(TryRecvError::Empty) => None,
-        }
+        let _reader = self.reader.try_lock().ok()?;
+        self.events.lock().ok()?.take(usize::MAX, &[], None)
     }
 
     pub fn close(&self) {
@@ -212,7 +266,12 @@ impl SerialService {
     pub fn open(&self, port: impl Into<String>, baud_rate: u32) -> Result<Arc<SerialSession>> {
         let port = port.into();
         if let Some(session) = self.session(&port) {
-            if session.baud_rate() == baud_rate {
+            if session.baud_rate() == baud_rate
+                && session
+                    .worker
+                    .lock()
+                    .is_ok_and(|worker| worker.as_ref().is_some_and(|w| !w.is_finished()))
+            {
                 return Ok(session);
             }
             self.close(&port);
@@ -262,28 +321,83 @@ impl SerialService {
         duration: Duration,
         maximum_bytes: usize,
     ) -> Result<String> {
+        let result = self.capture(port, duration, maximum_bytes, None).await?;
+        Ok(String::from_utf8_lossy(&result.bytes).into_owned())
+    }
+
+    pub async fn capture(
+        &self,
+        port: &str,
+        duration: Duration,
+        maximum_bytes: usize,
+        expect: Option<&str>,
+    ) -> Result<Capture> {
+        self.sequence(port, duration, maximum_bytes, expect.as_slice())
+            .await
+    }
+
+    /// Consume each literal in order with one deadline and one exclusive reader.
+    pub async fn sequence(
+        &self,
+        port: &str,
+        duration: Duration,
+        maximum_bytes: usize,
+        patterns: &[&str],
+    ) -> Result<Capture> {
+        if patterns.len() > 32 || patterns.iter().any(|s| s.is_empty() || s.len() > 256) {
+            return Err(SerialError::InvalidRequest(
+                "Use up to 32 nonempty patterns of at most 256 bytes each".into(),
+            ));
+        }
         let session = self
             .session(port)
             .ok_or_else(|| SerialError::NotOpen(port.to_string()))?;
+        let _reader = session.reader.try_lock().map_err(|_| {
+            SerialError::InvalidRequest(format!("A serial read is already running on {port}"))
+        })?;
+        let mut completed = 0;
+        let mut start = 0;
         let deadline = tokio::time::Instant::now() + duration;
         let mut bytes = Vec::new();
-        while tokio::time::Instant::now() < deadline && bytes.len() < maximum_bytes {
-            while let Some(event) = session.try_recv() {
-                match event {
-                    SerialEvent::Data(data) => {
-                        bytes.extend_from_slice(&data);
-                        if bytes.len() >= maximum_bytes {
-                            bytes.truncate(maximum_bytes);
-                            break;
+        let reason = loop {
+            if bytes.len() >= maximum_bytes {
+                break "limit";
+            }
+            if tokio::time::Instant::now() >= deadline {
+                break "timeout";
+            }
+            let expect = patterns.get(completed).map(|s| s.as_bytes());
+            let event = session
+                .events
+                .lock()
+                .map_err(|_| SerialError::WorkerStopped(port.into()))?
+                .take(maximum_bytes - bytes.len(), &bytes[start..], expect);
+            match event {
+                Some(SerialEvent::Data(data)) => {
+                    bytes.extend(data);
+                    if expect.is_some_and(|s| bytes[start..].ends_with(s)) {
+                        completed += 1;
+                        start = bytes.len();
+                        if completed == patterns.len() {
+                            break "matched";
                         }
                     }
-                    SerialEvent::Error(error) => return Err(SerialError::WorkerStopped(error)),
-                    SerialEvent::Closed => return Ok(String::from_utf8_lossy(&bytes).into_owned()),
+                }
+                Some(SerialEvent::Error(error)) => return Err(SerialError::WorkerStopped(error)),
+                Some(SerialEvent::Closed) => break "closed",
+                None => {
+                    tokio::time::sleep_until(
+                        deadline.min(tokio::time::Instant::now() + Duration::from_millis(10)),
+                    )
+                    .await
                 }
             }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        Ok(String::from_utf8_lossy(&bytes).into_owned())
+        };
+        Ok(Capture {
+            bytes,
+            reason,
+            completed,
+        })
     }
 }
 
@@ -293,19 +407,15 @@ pub struct PausedPort {
     pub baud_rate: u32,
 }
 
-/// Initial arbiter: same-port pause/resume. VID/PID re-enumeration matching is a later milestone.
+/// Resume the same port only if the approved USB device is still there.
 #[derive(Clone, Default)]
 pub struct PortArbiter {
     service: SerialService,
-    paused: Arc<Mutex<HashMap<String, u32>>>,
 }
 
 impl PortArbiter {
     pub fn new(service: SerialService) -> Self {
-        Self {
-            service,
-            paused: Arc::new(Mutex::new(HashMap::new())),
-        }
+        Self { service }
     }
 
     pub fn service(&self) -> &SerialService {
@@ -319,18 +429,20 @@ impl PortArbiter {
             baud_rate: session.baud_rate(),
         };
         self.service.close(port);
-        if let Ok(mut paused_ports) = self.paused.lock() {
-            paused_ports.insert(port.to_string(), paused.baud_rate);
-        }
         Some(paused)
     }
 
     pub fn resume(&self, paused: &PausedPort) -> Result<Arc<SerialSession>> {
-        let session = self.service.open(paused.name.clone(), paused.baud_rate)?;
-        if let Ok(mut paused_ports) = self.paused.lock() {
-            paused_ports.remove(&paused.name);
-        }
-        Ok(session)
+        self.resume_checked(paused, None)
+    }
+
+    pub fn resume_checked(
+        &self,
+        paused: &PausedPort,
+        usb_id: Option<&str>,
+    ) -> Result<Arc<SerialSession>> {
+        crate::identity::confirm(&paused.name, usb_id)?;
+        self.service.open(paused.name.clone(), paused.baud_rate)
     }
 }
 
@@ -341,4 +453,67 @@ fn overrun_is_reported_without_blocking_the_worker() {
     assert!(!enqueue_data(&tx, b"two"));
     assert!(matches!(rx.try_recv(), Ok(SerialEvent::Data(_))));
     assert!(matches!(rx.try_recv(), Ok(SerialEvent::Error(_))));
+}
+
+#[test]
+fn bounded_reads_and_split_matches_preserve_the_next_message() {
+    let (tx, rx) = channel(4);
+    assert!(enqueue_data(&tx, b"123RE"));
+    assert!(enqueue_data(&tx, b"ADYnext"));
+    drop(tx);
+    let mut inbox = Inbox::new(rx);
+    let mut read = |limit, previous: &[u8]| match inbox.take(limit, previous, Some(b"READY")) {
+        Some(SerialEvent::Data(data)) => data,
+        _ => panic!("expected serial data"),
+    };
+    assert_eq!(read(3, b""), b"123");
+    assert_eq!(read(32, b""), b"RE");
+    assert_eq!(read(32, b"RE"), b"ADY");
+    assert_eq!(read(32, b""), b"next");
+    assert!(matches!(
+        inbox.take(1, &[], None),
+        Some(SerialEvent::Closed)
+    ));
+}
+
+#[tokio::test]
+async fn capture_reports_match_limit_and_disconnect_without_losing_data() {
+    let service = SerialService::default();
+    let (tx, rx) = channel(4);
+    let session = Arc::new(SerialSession {
+        port_name: "bench".into(),
+        baud_rate: 115200,
+        stop: Default::default(),
+        writes: mpsc::sync_channel(1).0,
+        events: Mutex::new(Inbox::new(rx)),
+        worker: Default::default(),
+        reader: Default::default(),
+    });
+    service
+        .sessions
+        .lock()
+        .unwrap()
+        .insert("bench".into(), session.clone());
+    let capture = |limit, expect| service.capture("bench", Duration::from_secs(1), limit, expect);
+    assert!(enqueue_data(&tx, b"ok:"));
+    assert!(enqueue_data(&tx, b"1\nnext"));
+    drop(tx);
+    {
+        let _active = session.reader.lock().await;
+        assert!(session.try_recv().is_none());
+        assert!(capture(10, None).await.is_err());
+    }
+    let first = service
+        .sequence("bench", Duration::from_secs(1), 32, &["ok", ":1"])
+        .await
+        .unwrap();
+    assert_eq!(first.completed, 2);
+    assert_eq!(first.reason, "matched");
+    assert_eq!(first.bytes, b"ok:1");
+    let second = capture(1, None).await.unwrap();
+    assert_eq!(second.reason, "limit");
+    assert_eq!(second.bytes, b"\n");
+    let last = capture(32, Some("missing")).await.unwrap();
+    assert_eq!(last.reason, "closed");
+    assert_eq!(last.bytes, b"next");
 }

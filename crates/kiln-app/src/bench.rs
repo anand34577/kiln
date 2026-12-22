@@ -107,6 +107,12 @@ impl KilnApp {
             self.error = Some(e.to_string());
             return;
         }
+        let root = self.project.as_ref().map(|p| p.root().to_path_buf());
+        let bound = cmd
+            .args
+            .iter()
+            .any(|a| a == "--upload-port")
+            .then(|| (self.selected_port.clone(), self.studio.cfg.selected.clone()));
         let (tx, rx) = channel();
         let job = self.jobs.start(JobKind::Other);
         let sim = match &task {
@@ -118,7 +124,24 @@ impl KilnApp {
         self.status = "Running project tools…".into();
         self.error = None;
         self.handle.spawn(async move {
-            let result = run_streaming(&cmd, Some(job.clone()), job.cancellation()).await;
+            let result = async {
+                let _lock = root
+                    .as_deref()
+                    .map(kiln_build::backend::project_lock)
+                    .transpose()?;
+                let _lease;
+                if let Some((port, key)) = bound {
+                    _lease = kiln_serial::identity::reserve(&port)
+                        .map_err(|e| kiln_build::BuildError::InvalidRequest(e.to_string()))?;
+                    kiln_serial::identity::confirm(
+                        &port,
+                        (!key.is_empty()).then_some(key.as_str()),
+                    )
+                    .map_err(|e| kiln_build::BuildError::InvalidRequest(e.to_string()))?;
+                }
+                run_streaming(&cmd, Some(job.clone()), job.cancellation()).await
+            }
+            .await;
             let answer = match result {
                 Ok(p) if p.success && sim.is_some() => {
                     let path = sim.unwrap_or_default();
@@ -452,6 +475,13 @@ impl KilnApp {
             ui.label("Open a project to test it.");
             return;
         };
+        if p.kind() == ProjectKind::MicroPython {
+            ui.label("Verify checks selected Python modules with host Python. Use Serial lab to check output on a MicroPython board.");
+            if ui.button("Check syntax").clicked() {
+                self.run_build(false);
+            }
+            return;
+        }
         if p.kind() == ProjectKind::Arduino {
             if kiln_build::catalog::is_esp32(&self.selected_board) {
                 ui.label("ESP32 · Verify compiles without hardware. Use Serial with a connected board or Debug server with a compatible probe. The built-in simulator runs AVR only.");
@@ -534,7 +564,11 @@ impl KilnApp {
                                 .into(),
                         );
                         return;
-                    } else if !self.selected_port.is_empty() {
+                    } else if self.selected_port.trim().is_empty() {
+                        self.error =
+                            Some("Choose the board port before running hardware tests.".into());
+                        return;
+                    } else {
                         if self.monitoring() {
                             self.error = Some("Close the serial monitor before testing.".into());
                             return;
@@ -570,7 +604,7 @@ impl KilnApp {
             self.stop_tool(ui);
         });
         ui.weak("Simulate AVR runs the last built Unity binary. Filter to one suite for an individual result.");
-        ui.weak("Hardware tests can upload firmware. With no port selected PlatformIO chooses the port.");
+        ui.weak("Hardware tests can replace firmware. Choose the device port and close its monitor first.");
         egui::ScrollArea::both().show(ui, |ui| {
             ui.monospace(&self.bench.output);
             if let Some((Task::Tests | Task::Simulate(_), id, _)) = &self.bench.pending {
@@ -635,10 +669,11 @@ fn simulate(path: &Path, job: &kiln_core::JobHandle) -> Result<String, String> {
 #[ignore = "requires PlatformIOBlink test firmware built in .pio/kiln-tests"]
 fn example_passes_in_simulator() {
     let job = kiln_core::JobManager::new(kiln_core::EventBus::default()).start(JobKind::Other);
-    let out = simulate(
-        Path::new("../../examples/PlatformIOBlink/.pio/kiln-tests/uno/firmware.elf"),
-        &job,
-    )
-    .unwrap();
+    let path = std::env::var_os("KILN_PIO_TEST_ELF")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            "../../examples/PlatformIOBlink/.pio/kiln-tests/uno/firmware.elf".into()
+        });
+    let out = simulate(&path, &job).unwrap();
     assert!(out.contains("2 Tests 0 Failures"));
 }

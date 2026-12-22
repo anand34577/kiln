@@ -20,14 +20,15 @@ Written from the point of view of someone who spends the whole day in it.
 | Line editing, matching brackets, go to line, replace in all files | Done; multiple cursors and folding are missing |
 | Start from an example | Done for installed libraries |
 | Know that a long build ended | Done, through the taskbar |
-| The same build next year: pinned cores and libraries per project | Missing. Arduino `sketch.yaml` profiles are the way |
-| Board options such as CPU speed, partition scheme, flash size | Missing as a form; can be typed into the FQBN |
-| Two boards at once: two monitors, upload to both | Missing |
-| Serial that remembers: logging to a file, saved commands, triggers | Partly: save and history |
-| Build history: what made the firmware grow? | Missing |
-| Unit tests with a test panel (`pio test`, host-side Arduino tests) | Missing |
-| Datasheet and pinout next to the code | Partly: pin map for seven boards |
-| Wi-Fi upload, ESP file systems, partition editor | Missing |
+| Project reproducibility | Arduino profile pinning and PlatformIO environments. External libraries and unpinned platform versions can still drift. |
+| Board options | Installed core menus and a physical header reference for Uno R3, classic Nano and ESP32-DevKitC V4 WROOM-32E |
+| Two devices | Secondary monitor and USB identity matching. Validate re-enumeration on hardware. |
+| Long serial sessions | Saved commands, trigger capture, automatic file rotation and ordered checks |
+| Build history | Per-target history, size changes and budget checks |
+| Tests | PlatformIO test actions, simulator debugging and hardware-independent starter checks |
+| Recovery | Archived Arduino and selected PlatformIO releases, Pico BOOTSEL and optional signed manifests |
+| Python | MicroPython file review, syntax checks, staging, digest confirmation and recovery on retry |
+| ESP32 | Read-only partition inspection, crash context and selected recovery recipes. General partition editing remains open. |
 
 ## Recommended order
 
@@ -41,9 +42,9 @@ Written from the point of view of someone who spends the whole day in it.
 
 ### 2. Reproducible projects
 
-- Read and write `sketch.yaml` profiles with pinned platforms and libraries.
-- Board options as a form; programmers, bootloader and exported binaries.
-- Flash and RAM over time, with the change that caused a jump.
+- Check profile reproducibility on a second workstation with a clean package cache.
+- Expand the board-specific recovery matrix only after validating the vendor image layout.
+- Extend size history with comparisons against pinned external tool versions.
 
 ### 3. Deeper editing
 

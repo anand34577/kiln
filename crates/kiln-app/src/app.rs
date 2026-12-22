@@ -28,10 +28,16 @@ use crate::{
 };
 
 pub(crate) enum AppMessage {
+    Operation(
+        &'static str,
+        serde_json::Value,
+        Result<serde_json::Value, String>,
+    ),
     Package(Result<String, String>),
     Build {
         firmware: Box<crate::firmware::Image>,
         upload: bool,
+        resume_failed: bool,
         result: Result<BuildResult, String>,
     },
     Files(u64, Result<Vec<PathBuf>, String>),
@@ -753,6 +759,7 @@ impl KilnApp {
             .map(Project::kind)
             .ok_or("Open a sketch or PlatformIO project first.")?;
         match kind {
+            ProjectKind::MicroPython => Ok(Target::micropython()),
             ProjectKind::Arduino if self.selected_board.trim().is_empty() => {
                 Err("Choose a board first.".into())
             }
@@ -773,7 +780,9 @@ impl KilnApp {
             return;
         };
         let port = (!self.selected_port.is_empty()).then(|| self.selected_port.clone());
-        if let Err(error) = registry.set_defaults(target, port) {
+        let usb_id =
+            (!self.studio.cfg.selected.is_empty()).then(|| self.studio.cfg.selected.clone());
+        if let Err(error) = registry.set_device_defaults(target, port, usb_id) {
             tracing::warn!(%error, "could not update the target of the tools");
         }
     }
@@ -841,6 +850,15 @@ impl KilnApp {
     }
 
     pub(crate) fn start_build(&mut self, upload: bool, force: bool) {
+        self.start_reviewed_build(upload, force, None);
+    }
+
+    pub(crate) fn start_reviewed_build(
+        &mut self,
+        upload: bool,
+        force: bool,
+        review: Option<String>,
+    ) {
         if self.busy || self.packages.running || self.agent_busy {
             self.error = Some("Wait for the current task to finish.".into());
             return;
@@ -867,6 +885,10 @@ impl KilnApp {
                 return;
             }
         };
+        if project.kind() == ProjectKind::MicroPython && upload && review.is_none() {
+            self.review_python();
+            return;
+        }
         if upload && !self.studio.matches_port(&self.ports, &self.selected_port) {
             self.error =
                 Some("Remembered device is offline or ambiguous. Select a port again.".into());
@@ -902,6 +924,18 @@ impl KilnApp {
         request.warnings = self.settings.warning_level.clone();
         request.jobs = self.settings.build_jobs;
         request.upload = upload;
+        request.python_digest = review;
+        request.verify_upload = upload && project.kind() == ProjectKind::Arduino;
+        if upload {
+            request.usb_id = (!self.studio.cfg.selected.is_empty())
+                .then(|| self.studio.cfg.selected.clone())
+                .or_else(|| {
+                    self.ports
+                        .iter()
+                        .find(|p| p.name == self.selected_port)
+                        .and_then(kiln_serial::identity::identity)
+                });
+        }
         // Nothing has changed since the last build of this target: say so
         // instead of compiling the same sources again.
         if !upload && !force {
@@ -935,6 +969,7 @@ impl KilnApp {
             "Compiling…".into()
         };
         self.handle.spawn(async move {
+            let usb_id = request.usb_id.clone();
             let paused = if upload {
                 request.port.as_deref().and_then(|port| arbiter.pause(port))
             } else {
@@ -944,11 +979,8 @@ impl KilnApp {
                 .build(request, job)
                 .await
                 .map_err(|error| error.to_string());
-            if let Some(paused) = paused {
-                if let Err(error) = arbiter.resume(&paused) {
-                    tracing::warn!(%error, "could not resume serial monitor");
-                }
-            }
+            let resume_failed = paused
+                .is_some_and(|port| arbiter.resume_checked(&port, usb_id.as_deref()).is_err());
             if let Ok(build) = &result {
                 if build.success {
                     if let Err(e) = crate::history::record(project.root(), history_target, build) {
@@ -968,6 +1000,7 @@ impl KilnApp {
             ));
             let _ = sender.send(AppMessage::Build {
                 upload,
+                resume_failed,
                 result,
                 firmware,
             });
@@ -1006,6 +1039,7 @@ impl KilnApp {
 
     pub(crate) fn select_target(&mut self, id: String) {
         match self.project.as_ref().map(Project::kind) {
+            Some(ProjectKind::MicroPython) => return,
             Some(ProjectKind::PlatformIo) => self.selected_environment = id,
             _ => self.selected_board = id,
         }
@@ -1244,8 +1278,10 @@ impl KilnApp {
         }
         while let Ok(message) = self.message_rx.try_recv() {
             match message {
+                AppMessage::Operation(name, args, result) => self.bench_done(name, args, result),
                 AppMessage::Build {
                     upload,
+                    resume_failed,
                     result,
                     firmware,
                 } => {
@@ -1287,6 +1323,11 @@ impl KilnApp {
                                 } else {
                                     "The build failed. See Output for details.".into()
                                 });
+                                if let Some(why) = self.last_build.as_ref().and_then(|b| {
+                                    kiln_insight::explain::diagnose(&b.output, b.success)
+                                }) {
+                                    self.error = Some(format!("{} {}", why.cause, why.fix));
+                                }
                                 if problems {
                                     self.open_dock(ConsoleTab::Problems);
                                 }
@@ -1304,6 +1345,14 @@ impl KilnApp {
                             self.status = "Build did not complete".into();
                             self.error = Some(error);
                         }
+                    }
+                    if let Some(registry) = self.registry.as_ref().filter(|_| stopped) {
+                        registry.forget_build();
+                    }
+                    if resume_failed {
+                        self.reconnect = Some(Instant::now());
+                        self.status.push_str(" · Waiting for serial reconnect");
+                        self.refresh_ports();
                     }
                     self.finish_matrix_step(passed, stopped);
                     self.simulate_built(passed);
@@ -1432,7 +1481,7 @@ impl KilnApp {
         if self.busy || self.agent_busy || !self.reconnect.as_ref().is_some_and(due) {
             return;
         }
-        if !self.studio.matches_port(&self.ports, &self.selected_port) {
+        if self.ports_loading || !self.studio.matches_port(&self.ports, &self.selected_port) {
             self.refresh_ports();
             self.reconnect = Some(Instant::now());
             return;

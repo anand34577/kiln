@@ -29,3 +29,8 @@ __pycache__/
 
 # The handoff note for unfinished work stays local.
 ESP32-HANDOFF.md
+
+# Local continuity notes
+/HANDOFF.md
+/docs/AGENT-HANDOFF.md
+/docs/IMPLEMENTATION-LOG.md

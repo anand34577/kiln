@@ -19,6 +19,8 @@ use std::{
 #[derive(Default, Serialize, Deserialize, Clone, PartialEq)]
 #[serde(default)]
 pub struct Config {
+    pub commands: Vec<String>,
+    pub checks: Vec<String>,
     pub names: BTreeMap<String, String>,
     pub selected: String,
     pub profiles: BTreeMap<String, Profile>,
@@ -37,6 +39,7 @@ pub struct Config {
 }
 #[derive(Default)]
 pub struct Studio {
+    pub ops: crate::operations::Operations,
     pub open: bool,
     pub page: usize,
     pub cfg: Config,
@@ -56,18 +59,7 @@ pub struct Studio {
     pub notice: String,
     dirty: Option<Instant>,
 }
-fn identity(p: &SerialPortInfo) -> Option<String> {
-    let s = p.serial_number.as_deref()?.trim();
-    if s.is_empty() {
-        return None;
-    }
-    Some(format!("{:04x}:{:04x}:{s}", p.vid?, p.pid?))
-}
-fn unique<'a>(ports: &'a [SerialPortInfo], key: &str) -> Option<&'a SerialPortInfo> {
-    let mut hits = ports.iter().filter(|p| identity(p).as_deref() == Some(key));
-    let first = hits.next()?;
-    hits.next().is_none().then_some(first)
-}
+use kiln_serial::identity::{identity, unique};
 impl Studio {
     pub fn load(root: &Path, settings: &Path) -> Self {
         let scope = crate::firmware::digest(root.as_os_str().as_encoded_bytes());
@@ -207,6 +199,8 @@ impl KilnApp {
                     "MQTT",
                     "Releases",
                     "Secrets",
+                    "ESP32",
+                    "Components",
                 ]
                 .iter()
                 .enumerate()
@@ -226,6 +220,33 @@ impl KilnApp {
                     ui.label(&self.studio.notice);
                 });
             }
+            if !self.studio.ops.result.is_empty() {
+                ui.horizontal_wrapped(|ui| {
+                    ui.strong("Last operation");
+                    if ui.small_button("Copy report").clicked() {
+                        ui.ctx().copy_text(self.studio.ops.result.clone());
+                    }
+                    if ui.small_button("Dismiss report").clicked() {
+                        self.studio.ops.result.clear();
+                    }
+                });
+                ui.colored_label(
+                    if self.studio.ops.passed {
+                        colors.success
+                    } else {
+                        colors.error
+                    },
+                    &self.studio.ops.summary,
+                );
+                ui.collapsing("Report details", |ui| {
+                    egui::ScrollArea::vertical()
+                        .id_salt("operation_result")
+                        .max_height(110.)
+                        .show(ui, |ui| {
+                            ui.monospace(&self.studio.ops.result);
+                        });
+                });
+            }
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
                 .id_salt(("dashboard", self.studio.page))
@@ -237,7 +258,9 @@ impl KilnApp {
                     4 => self.studio.cfg.power.ui(ui),
                     5 => self.mqtt_ui(ui),
                     6 => self.releases_ui(ui),
-                    _ => self.vault_ui(ui),
+                    7 => self.vault_ui(ui),
+                    8 => self.esp_ui(ui),
+                    _ => self.components_ui(ui),
                 });
         });
         if self.studio.cfg != before {
@@ -245,6 +268,13 @@ impl KilnApp {
         }
     }
     fn devices_ui(&mut self, ui: &mut Ui) {
+        if self
+            .project
+            .as_ref()
+            .is_some_and(|p| p.kind() == kiln_project::ProjectKind::MicroPython)
+        {
+            self.python_controls(ui);
+        }
         let colors = palette(self.settings.theme);
         let idle = !self.busy && !self.agent_busy && !self.packages.running;
         ui.horizontal_wrapped(|ui| {

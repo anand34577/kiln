@@ -4,6 +4,19 @@ All notable changes to Kiln are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.0] - 2026-12-22
+
+### Added
+
+- Review and deploy MicroPython modules from Devices or MCP. Kiln checks syntax, verifies files on the board and keeps backups during replacement.
+- Inspect firmware releases, restore supported Arduino and PlatformIO builds, and review original Pico UF2 transfers. Optionally require a trusted OpenSSH signature.
+- Explore component examples, inspect ESP32 partitions and run ordered serial checks from the dashboard or an agent. Long recordings split into replayable files.
+
+### Changed
+
+- Upload approvals retain the reviewed target and device identity. Concurrent Kiln sessions coordinate access to serial ports.
+- Agents can request a MicroPython plan before approval and see a shared diagnosis for failed builds and uploads.
+
 ## [0.6.0] - 2026-12-21
 
 ### Added

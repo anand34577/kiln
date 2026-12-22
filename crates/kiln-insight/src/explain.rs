@@ -21,6 +21,13 @@ type Rule = (&'static str, &'static str, &'static str);
 /// Pattern, cause, fix. `$1` stands for the first captured group. The first
 /// rule that matches wins, so specific ones come first.
 const RULES: &[Rule] = &[
+    (r"(?i)verification error|verification failed|verify error|md5 of file does not match",
+     "Flash verification failed.", "Check power and the selected board. Reconnect and verify the intended image before retrying."),
+    (r"(?i)wrong boot mode|no serial data received",
+     "The bootloader did not respond.", "Check the port, board boot mode and USB data cable. Follow the board's download mode instructions."),
+    (r"(?i)platform .*not found|platform not installed",
+     "The board platform is unavailable.", "Check the board ID and install its matching core in Boards."),
+
     (
         r"'(setup|loop)' was not declared|undefined reference to [`'](setup|loop)(?:\(\))?'",
         "Every sketch needs both setup() and loop().",
@@ -186,6 +193,15 @@ static HEADER: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"([\w./+\-]+\.h(?:pp|h)?): No such file or directory").expect("a fixed pattern")
 });
 
+/// Include uploader failures that have no GCC file or line number.
+pub fn diagnose(log: &str, success: bool) -> Option<Explanation> {
+    if success {
+        return None;
+    }
+    let segment = log.rsplit("--- Upload ---").next()?;
+    segment.lines().rev().take(100).find_map(explain)
+}
+
 /// Explain a diagnostic or a line of tool output. `None` when there is nothing
 /// to add to the message itself.
 pub fn explain(message: &str) -> Option<Explanation> {
@@ -300,4 +316,15 @@ mod tests {
     fn typographic_quotes_are_understood() {
         assert!(explain("\u{2018}x\u{2019} was not declared in this scope").is_some());
     }
+}
+
+#[test]
+fn uploader_diagnosis_uses_the_failed_stage() {
+    let log = "permission denied\n--- Upload ---\nverification error";
+    assert_eq!(
+        diagnose(log, false).unwrap().cause,
+        "Flash verification failed."
+    );
+    assert!(diagnose(log, true).is_none());
+    assert!(diagnose("Platform 'missing:avr' not found", false).is_some());
 }

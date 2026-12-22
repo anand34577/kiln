@@ -45,6 +45,7 @@ impl BackendRegistry {
     pub fn new(settings: &Settings) -> Self {
         Self {
             backends: vec![
+                Arc::new(crate::micropython::MicroPython),
                 Arc::new(ArduinoBackend::new(
                     settings.arduino_cli.clone(),
                     settings.additional_board_urls.clone(),
@@ -116,4 +117,44 @@ fn build_directories_stay_in_workspace() {
     assert!(validate_build_dir(&request).is_ok());
     request.build_dir = root.join("../other");
     assert!(validate_build_dir(&request).is_err());
+}
+
+/// One writer per workspace across the GUI and independent MCP/CLI processes.
+/// The OS releases this advisory lock even if Kiln terminates mid-build.
+pub fn project_lock(root: &Path) -> Result<std::fs::File> {
+    let dir = root.join(".kiln");
+    std::fs::create_dir_all(&dir)?;
+    if dir.is_symlink() || dunce::canonicalize(&dir)? != dir {
+        return Err(BuildError::InvalidRequest(
+            "Expected a local .kiln directory".into(),
+        ));
+    }
+    let path = dir.join("build.lock");
+    if path.is_symlink() {
+        return Err(BuildError::InvalidRequest(
+            "Refusing a linked build lock".into(),
+        ));
+    }
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)?;
+    file.try_lock().map_err(|e| {
+        BuildError::Backend(format!(
+            "Cannot lock build folder. Check for another Kiln build. {e}"
+        ))
+    })?;
+    Ok(file)
+}
+
+#[test]
+fn workspace_build_lock_excludes_a_second_writer_and_releases_on_drop() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(tmp.path()).unwrap();
+    let guard = project_lock(&root).unwrap();
+    assert!(project_lock(&root).is_err());
+    drop(guard);
+    assert!(project_lock(&root).is_ok());
 }

@@ -64,3 +64,16 @@ class ReleaseTest(unittest.TestCase):
             release_tag("v1.2.4", "1.2.3")
         with self.assertRaisesRegex(ValueError, "plain version"):
             release_tag("v1.2.3", "1.2.3+build")
+
+
+class DocumentationTest(unittest.TestCase):
+    def test_only_public_guides_are_shipped(self):
+        from package_docs import GUIDES, stage
+        with TemporaryDirectory() as work:
+            root = Path(work)
+            stage(root)
+            self.assertIn("WORKBENCH.md", GUIDES)
+            files = {f.name for f in root.rglob("*") if f.is_file()}
+            self.assertFalse({"AGENT-HANDOFF.md", "IMPLEMENTATION-LOG.md", "HANDOFF.md"} & files)
+            with self.assertRaises(FileExistsError):
+                stage(root)

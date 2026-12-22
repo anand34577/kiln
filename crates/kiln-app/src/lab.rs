@@ -4,7 +4,7 @@ use crate::{
     theme::palette,
 };
 use egui::{DragValue, Ui};
-use kiln_insight::{pins, SourceFile};
+use kiln_insight::pins;
 use serde::{Deserialize, Serialize};
 use std::{
     fs::File,
@@ -87,7 +87,10 @@ impl Power {
 }
 #[derive(Default)]
 pub struct Lab {
-    file: Option<(File, Instant)>,
+    file: Option<Recording>,
+    trigger: String,
+    recent: Vec<u8>,
+    triggered: bool,
     frames: Vec<(u64, Vec<u8>)>,
     play: Option<Instant>,
     index: usize,
@@ -102,14 +105,80 @@ pub struct Lab {
     error: String,
 }
 const MAGIC: &[u8] = b"KILNREC1";
+const MAX_BYTES: usize = 32 * 1024 * 1024;
+const MAX_FRAMES: usize = 500_000;
+
+/// Every segment can be replayed independently. Never truncate an older capture.
+struct Recording {
+    base: std::path::PathBuf,
+    file: File,
+    started: Instant,
+    segment: usize,
+    bytes: usize,
+    count: usize,
+}
+
+impl Recording {
+    fn new(base: &Path) -> std::io::Result<Self> {
+        let file = Self::open(base)?;
+        Ok(Self {
+            base: base.into(),
+            file,
+            started: Instant::now(),
+            segment: 1,
+            bytes: MAGIC.len(),
+            count: 0,
+        })
+    }
+
+    fn open(path: &Path) -> std::io::Result<File> {
+        let mut file = File::create_new(path)?;
+        file.write_all(MAGIC)?;
+        Ok(file)
+    }
+
+    fn append(&mut self, data: &[u8]) -> std::io::Result<()> {
+        if data.len() > MAX_BYTES - MAGIC.len() - 12 {
+            return Err(std::io::Error::other(
+                "Serial frame exceeds recording size limit",
+            ));
+        }
+        let size = data.len() + 12;
+        if self.count >= MAX_FRAMES || self.bytes + size > MAX_BYTES {
+            let path = self
+                .base
+                .with_extension(format!("{:04}.krec", self.segment + 1));
+            self.file = Self::open(&path).map_err(|e| {
+                std::io::Error::new(
+                    e.kind(),
+                    format!("Recording stopped before {}. {e}", path.display()),
+                )
+            })?;
+            self.segment += 1;
+            self.bytes = MAGIC.len();
+            self.count = 0;
+            self.started = Instant::now();
+        }
+        write_frame(
+            &mut self.file,
+            self.started.elapsed().as_micros() as u64,
+            data,
+        )?;
+        self.count += 1;
+        self.bytes += size;
+        Ok(())
+    }
+}
+
 fn load(path: &Path) -> anyhow::Result<Vec<(u64, Vec<u8>)>> {
     let f = File::open(path)?;
     anyhow::ensure!(
-        f.metadata()?.len() <= 32 * 1024 * 1024,
+        f.metadata()?.len() <= MAX_BYTES as u64,
         "Capture exceeds 32 MiB"
     );
     let mut bytes = Vec::new();
-    f.take(32 * 1024 * 1024 + 1).read_to_end(&mut bytes)?;
+    f.take(MAX_BYTES as u64 + 1).read_to_end(&mut bytes)?;
+    anyhow::ensure!(bytes.len() <= MAX_BYTES, "Capture exceeds 32 MiB");
     let mut data = bytes
         .strip_prefix(MAGIC)
         .ok_or_else(|| anyhow::anyhow!("Choose a Kiln .krec capture"))?;
@@ -123,7 +192,7 @@ fn load(path: &Path) -> anyhow::Result<Vec<(u64, Vec<u8>)>> {
         let t = u64::from_le_bytes(stamp);
         let n = u32::from_le_bytes(size) as usize;
         anyhow::ensure!(
-            t >= prev && n <= data.len() && frames.len() < 500000,
+            t >= prev && n <= data.len() && frames.len() < MAX_FRAMES,
             "Invalid or oversized recording"
         );
         frames.push((t, data[..n].to_vec()));
@@ -196,11 +265,21 @@ fn decode(mut b: &[u8], layout: &str) -> String {
 }
 impl Lab {
     pub fn ingest(&mut self, b: &[u8]) {
-        if let Some((f, start)) = &mut self.file {
-            if let Err(e) = write_frame(f, start.elapsed().as_micros() as u64, b) {
+        if let Some(rec) = &mut self.file {
+            if let Err(e) = rec.append(b) {
                 self.error = e.to_string();
                 self.file = None;
             }
+        }
+        if self.file.is_some() && !self.trigger.is_empty() {
+            self.recent.extend_from_slice(b);
+            let pattern = self.trigger.as_bytes();
+            if self.recent.windows(pattern.len()).any(|w| w == pattern) {
+                self.file = None;
+                self.triggered = true;
+            }
+            let keep = pattern.len() - 1;
+            self.recent.drain(..self.recent.len().saturating_sub(keep));
         }
         self.inspect(b);
     }
@@ -246,13 +325,34 @@ impl KilnApp {
         ctx.request_repaint_after(Duration::from_millis(16));
     }
     pub fn serial_lab(&mut self, ui: &mut Ui) {
+        self.serial_automation(ui);
         heading(ui,"Record & replay","Capture board A with arrival times. Replay replaces the monitor and plot locally without writing to a device.");
         let live = self.monitoring();
         let offline = !live && !self.debug.simulating() && self.reconnect.is_none();
         let mut replay = false;
         let l = &mut self.studio.lab;
         ui.horizontal_wrapped(|ui| {
-            if l.file.is_some() {
+            ui.label("Stop recording on");
+            ui.add_enabled(
+                l.file.is_none(),
+                egui::TextEdit::singleline(&mut l.trigger)
+                    .char_limit(128)
+                    .hint_text("Optional literal text"),
+            );
+            if l.triggered {
+                ui.label("Trigger matched · recording saved");
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            if let Some(rec) = &l.file {
+                ui.label(format!(
+                    "Part {} · {:.2} MiB",
+                    rec.segment,
+                    rec.bytes as f64 / 1048576.
+                ))
+                .on_hover_text(
+                    "Each part holds up to 32 MiB or 500,000 frames. Replay each file separately.",
+                );
                 if ui.button("Stop recording").clicked() {
                     l.file = None;
                 }
@@ -264,11 +364,13 @@ impl KilnApp {
                     .set_file_name("capture.krec")
                     .save_file()
                 {
-                    match File::create_new(p).and_then(|mut f| {
-                        f.write_all(MAGIC)?;
-                        Ok(f)
-                    }) {
-                        Ok(f) => l.file = Some((f, Instant::now())),
+                    match Recording::new(&p) {
+                        Ok(f) => {
+                            l.triggered = false;
+                            l.recent.clear();
+                            l.error.clear();
+                            l.file = Some(f);
+                        }
                         Err(e) => l.error = e.to_string(),
                     }
                 }
@@ -405,7 +507,24 @@ impl KilnApp {
             egui::TextEdit::singleline(&mut self.studio.component)
                 .hint_text("Signal name, e.g. Pump relay IN"),
         );
+        let report = &self.insight.pins;
         let wires = self.studio.cfg.wires.entry(id).or_default();
+        if ui
+            .add_enabled(!wires.is_empty(), egui::Button::new("Copy wiring table"))
+            .clicked()
+        {
+            let mut table = String::from("Signal\tPin\tSketch use\n");
+            for (name, pin) in wires.iter() {
+                let modes = report
+                    .pins
+                    .iter()
+                    .find(|p| Some(p.number) == board.number(pin))
+                    .map(|p| p.modes.join(", "))
+                    .unwrap_or_default();
+                table.push_str(&format!("{name}\t{pin}\t{modes}\n"));
+            }
+            ui.ctx().copy_text(table);
+        }
         let c = palette(self.settings.theme);
         ui.strong(format!("{}   ·   USB ↑", board.name));
         ui.columns(2, |cols| {
@@ -442,7 +561,13 @@ impl KilnApp {
                     } else {
                         info.role.unwrap_or("")
                     };
-                    let label = format!("● {pin}    {note}  {}", names.join(" + "));
+                    let used = report
+                        .pins
+                        .iter()
+                        .find(|p| p.number == n)
+                        .map(|p| p.modes.join(", "))
+                        .unwrap_or_default();
+                    let label = format!("● {pin}    {note}  {}  {used}", names.join(" + "));
                     if ui
                         .add_enabled(
                             !name.is_empty() && !info.flash,
@@ -471,14 +596,10 @@ impl KilnApp {
                 }
             });
         }
-        let report = pins::pin_report(
-            &[SourceFile::new("editor", self.editor_text.clone())],
-            Some(board),
-        );
-        for p in report.pins {
+        for p in &report.pins {
             if wires.values().any(|v| board.number(v) == Some(p.number)) {
                 ui.weak(format!(
-                    "Editor also uses {} for {}",
+                    "Sketch also uses {} for {}",
                     p.label,
                     p.modes.join(", ")
                 ));
@@ -507,4 +628,48 @@ fn recording_round_trip() {
     assert_eq!(load(f.path()).unwrap(), vec![(10, vec![0, 255])]);
     f.write_all(&[0]).unwrap();
     assert!(load(f.path()).is_err());
+}
+
+#[test]
+fn recording_trigger_matches_across_usb_frames() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("capture.krec");
+    let mut lab = Lab {
+        file: Some(Recording::new(&path).unwrap()),
+        trigger: "PANIC".into(),
+        ..Default::default()
+    };
+    lab.ingest(b"ok PAN");
+    assert!(lab.file.is_some());
+    lab.ingest(b"IC!");
+    lab.ingest(b"ignored");
+    assert!(lab.triggered && lab.file.is_none());
+    assert_eq!(load(&path).unwrap().len(), 2);
+}
+
+#[test]
+fn rotation_keeps_segments_replayable_and_never_overwrites() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().join("capture.krec");
+    let mut rec = Recording::new(&base).unwrap();
+    rec.append(b"one").unwrap();
+    rec.count = MAX_FRAMES;
+    rec.append(b"two").unwrap();
+    rec.bytes = MAX_BYTES;
+    rec.append(b"three").unwrap();
+    let existing = base.with_extension("0004.krec");
+    std::fs::write(&existing, "previous").unwrap();
+    rec.bytes = MAX_BYTES;
+    assert!(rec.append(b"four").is_err());
+    drop(rec);
+    assert_eq!(std::fs::read(existing).unwrap(), b"previous");
+    for (path, expected) in [
+        (base.clone(), "one"),
+        (base.with_extension("0002.krec"), "two"),
+        (base.with_extension("0003.krec"), "three"),
+    ] {
+        let frames = load(&path).unwrap();
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0].1, expected.as_bytes());
+    }
 }

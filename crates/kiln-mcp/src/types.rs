@@ -64,13 +64,21 @@ impl Default for ApprovalPolicy {
 
 pub fn tool_definitions() -> Vec<ToolDefinition> {
     vec![
+        definition("component_catalog","Search local components, signals and libraries. Supply template to read the source for a starter.",ToolRisk::Read,schema(json!({"query":{"type":"string"},"template":{"type":"string"}}),&[])),
+        definition("debug_context","Review the last build, diagnosis, pin issues and an optional serial trace. No device or network access.",ToolRisk::Read,schema(json!({"serial":{"type":"string"}}),&[])),
+        definition("bench_profile","Inspect saved desktop profiles, resolved USB port, wiring, code pins and serial assertions for this project.",ToolRisk::Read,schema(json!({}),&[])),
+        definition("serial_suite","Check ordered literal strings on an open monitor under a single deadline. Does not send data.",ToolRisk::Read,schema(json!({"port":{"type":"string"},"expect":{"type":"array","items":{"type":"string","minLength":1,"maxLength":256},"minItems":1,"maxItems":32},"duration_ms":{"type":"integer","minimum":1,"maximum":30000}}),&["port","expect"])),
+        definition("esp_report","Inspect project partitions.csv, last build size and supplied ESP reset or panic text. No hardware access.",ToolRisk::Read,schema(json!({"path":{"type":"string"},"serial":{"type":"string"}}),&[])),
+        definition("micropython_plan","List saved Python files in deployment order with sizes and SHA-256. Review before upload.",ToolRisk::Read,schema(json!({}),&[])),
+        definition("inspect_release","Check archived Arduino AVR, ESP32 or supported PlatformIO images against a project release manifest. UF2 supports inspection only.",ToolRisk::Read,schema(json!({"path":{"type":"string"}}),&["path"])),
+        definition("restore_release","Restore reviewed firmware. Specify fqbn for Arduino or environment for supported PlatformIO. Requires exact selected board, reviewed SHA-256 and unique USB identity.",ToolRisk::Dangerous,schema(json!({"path":{"type":"string"},"fqbn":{"type":"string"},"environment":{"type":"string"},"sha256":{"type":"string"},"port":{"type":"string"},"usb_id":{"type":"string"}}),&["path","port","usb_id","sha256"])),
         definition("board_catalog","Search by board, chip or ID. Follow next_offset until null to see all boards.",ToolRisk::Read,schema(json!({"query":{"type":"string"},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":100}}),&[])),
  definition("board_options","List hardware configuration menus for an installed board or the selected FQBN.",ToolRisk::Read,schema(json!({"fqbn":{"type":"string"}}),&[])),
  definition("list_examples","Find installed Arduino examples by library or example name. Set example to Library/Name to read its main sketch.",ToolRisk::Read,schema(json!({"query":{"type":"string"},"example":{"type":"string"}}),&[])),
  definition("library_search","List installed Arduino libraries or search the package index by query.",ToolRisk::Read,schema(json!({"query":{"type":"string"}}),&[])),
  definition("install_package","Install an Arduino library or board core, including compiler tools. Requires approval.",ToolRisk::Dangerous,schema(json!({"kind":{"type":"string","enum":["library","core"]},"name":{"type":"string"}}),&["kind","name"])),
  definition("verify_matrix","Compile up to 12 FQBNs or PlatformIO environments sequentially without uploading.",ToolRisk::Write,schema(json!({"targets":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":12}}),&["targets"])),
- definition("test_project","Arduino compile check or PlatformIO test discovery, build or execution. Running PlatformIO tests can flash the chosen device. Requires approval.",ToolRisk::Dangerous,schema(json!({"action":{"type":"string","enum":["list","build","run"]},"environment":{"type":"string"},"filter":{"type":"string"},"port":{"type":"string"}}),&["action"])),
+ definition("test_project","Arduino compile check or PlatformIO test discovery, build or execution. Running PlatformIO tests can flash the chosen device. Requires approval.",ToolRisk::Dangerous,schema(json!({"action":{"type":"string","enum":["list","build","run"]},"environment":{"type":"string"},"filter":{"type":"string"},"port":{"type":"string"},"usb_id":{"type":"string"}}),&["action"])),
  definition("debug_avr","Debug last successful AVR ELF without hardware. Start resets, step executes one instruction, run resumes. Stop at byte PC, serial expectation, or cycle limit. Inspect registers, stack and digital pins.",ToolRisk::Write,schema(json!({"action":{"type":"string","enum":["start","inspect","step","run","stop"]},"cycles":{"type":"integer","minimum":1,"maximum":64000000},"break_pc":{"type":"integer"},"expect":{"type":"string"},"input":{"type":"string"},"analog0":{"type":"integer","minimum":0,"maximum":1023}}),&["action"])),
  definition(
             "overview",
@@ -182,10 +190,10 @@ pub fn tool_definitions() -> Vec<ToolDefinition> {
         ),
         definition(
             "serial_read",
-            "Read bytes from an already open serial monitor.",
+            "Read an open monitor until expect matches, timeout, byte limit or disconnect. Check reason and matched.",
             ToolRisk::Read,
             schema(
-                json!({"port": {"type": "string"}, "duration_ms": {"type": "integer", "minimum": 1, "maximum": 30000}, "max_bytes": {"type": "integer", "minimum": 1, "maximum": 1000000}}),
+                json!({"port": {"type": "string"}, "duration_ms": {"type": "integer", "minimum": 1, "maximum": 30000}, "max_bytes": {"type": "integer", "minimum": 1, "maximum": 1000000}, "expect":{"type":"string","minLength":1,"maxLength":256,"description":"Literal text, at most 256 UTF-8 bytes"}}),
                 &["port"],
             ),
         ),
@@ -245,7 +253,7 @@ pub fn tool_definitions() -> Vec<ToolDefinition> {
             "Open a serial monitor.",
             ToolRisk::Write,
             schema(
-                json!({"port": {"type": "string"}, "baud": {"type": "integer", "minimum": 1}}),
+                json!({"port": {"type": "string"}, "baud": {"type": "integer", "minimum": 1, "maximum":u32::MAX}}),
                 &["port"],
             ),
         ),
@@ -257,10 +265,10 @@ pub fn tool_definitions() -> Vec<ToolDefinition> {
         ),
         definition(
             "upload",
-            "Flash compiled firmware; requires explicit approval.",
+            "Build and upload after approval. For MicroPython supply the current micropython_plan sha256. Deploys modules and main.py last. Requires a port argument or selected port. verify is Arduino-only.",
             ToolRisk::Dangerous,
             schema(
-                json!({"fqbn": {"type": "string"}, "environment": {"type": "string"}, "port": {"type": "string"}, "verify": {"type": "boolean"}}),
+                json!({"sha256":{"type":"string","description":"Required for MicroPython deployment"},"fqbn": {"type": "string"}, "environment": {"type": "string"}, "port": {"type": "string"}, "usb_id":{"type":"string","description":"Unique identity returned by list_ports"}, "verify": {"type": "boolean"}, "clean":{"type":"boolean"}, "verbose":{"type":"boolean"}}),
                 &[],
             ),
         ),
@@ -269,7 +277,7 @@ pub fn tool_definitions() -> Vec<ToolDefinition> {
             "Write bytes to a serial port; requires explicit approval.",
             ToolRisk::Dangerous,
             schema(
-                json!({"port": {"type": "string"}, "content": {"type": "string"}, "line_ending": {"type": "string"}}),
+                json!({"port": {"type": "string"}, "content": {"type": "string"}, "line_ending": {"type": "string", "description":"LF, CR, CRLF or empty"}}),
                 &["port", "content"],
             ),
         ),

@@ -41,7 +41,7 @@ Source: "..\..\target\release\kiln.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 Source: "..\..\assets\fonts\*-OFL.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
-Source: "..\..\docs\*.md"; DestDir: "{app}\docs"; Flags: ignoreversion
+Source: "{#PublicDocs}\*.md"; DestDir: "{app}\docs"; Flags: ignoreversion recursesubdirs
 Source: "..\..\examples\README.md"; DestDir: "{app}\examples"; Flags: ignoreversion
 Source: "..\..\examples\Blink\Blink.ino"; DestDir: "{app}\examples\Blink"; Flags: ignoreversion
 Source: "..\..\examples\ESP32Info\ESP32Info.ino"; DestDir: "{app}\examples\ESP32Info"; Flags: ignoreversion

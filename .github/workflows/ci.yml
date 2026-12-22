@@ -16,6 +16,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Exercise interrupted MicroPython transfers
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == Windows ]]; then py=python; else py=python3; fi
+          "$py" -m unittest discover -s tools -p 'test_mp_transaction.py'
       - name: Test release assembly
         if: runner.os == 'Linux'
         run: python3 -m unittest discover -s tools -p 'test_release.py'
@@ -28,3 +33,11 @@ jobs:
       - run: cargo +stable test --workspace --locked
       - run: cargo +stable build --release --locked
       - run: cargo +stable run --release --locked -p kiln-app -- --help
+      - name: Verify Python module limits and refuse stale uploads
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            python tools/check-python-plan.py target/release/kiln.exe
+          else
+            python3 tools/check-python-plan.py target/release/kiln
+          fi

@@ -19,6 +19,7 @@ mod lab;
 mod language;
 mod lines;
 mod monitor;
+mod operations;
 mod packages;
 mod panels;
 mod plugin_catalog;
@@ -154,6 +155,15 @@ struct BuildArgs {
     port: Option<String>,
     #[arg(long)]
     upload: bool,
+    /// Reviewed SHA-256 from micropython_plan. Required for MicroPython uploads.
+    #[arg(long, requires="upload", conflicts_with_all=["fqbn","environment","verify"])]
+    sha256: Option<String>,
+    /// Exact unique device identity from list_ports.
+    #[arg(long, requires = "upload")]
+    usb_id: Option<String>,
+    /// Ask Arduino CLI to verify the firmware after flashing.
+    #[arg(long, requires = "upload")]
+    verify: bool,
     #[arg(long)]
     verbose: bool,
     #[arg(long)]
@@ -289,32 +299,31 @@ async fn run_build(arguments: BuildArgs) -> Result<()> {
     };
     let registry = make_registry(&arguments.project, allow)?;
     let mut compile_arguments = Map::new();
-    insert_option(&mut compile_arguments, "fqbn", arguments.fqbn.clone());
-    insert_option(
-        &mut compile_arguments,
-        "environment",
-        arguments.environment.clone(),
-    );
-    insert_option(&mut compile_arguments, "port", arguments.port.clone());
+    insert_option(&mut compile_arguments, "fqbn", arguments.fqbn);
+    insert_option(&mut compile_arguments, "environment", arguments.environment);
+    insert_option(&mut compile_arguments, "port", arguments.port);
+    insert_option(&mut compile_arguments, "sha256", arguments.sha256);
+    insert_option(&mut compile_arguments, "usb_id", arguments.usb_id);
     compile_arguments.insert("verbose".into(), json!(arguments.verbose));
     compile_arguments.insert("clean".into(), json!(arguments.clean));
-    let compiled = registry
-        .call("compile", Value::Object(compile_arguments.clone()))
+    let tool = if arguments.upload {
+        compile_arguments.insert("verify".into(), json!(arguments.verify));
+        "upload"
+    } else {
+        "compile"
+    };
+    let report = registry
+        .call(tool, Value::Object(compile_arguments))
         .await?;
-    println!("{}", serde_json::to_string_pretty(&compiled)?);
-    ensure_success(&compiled, "Compilation")?;
-    if !arguments.upload {
-        return Ok(());
-    }
-    let mut upload_arguments = Map::new();
-    insert_option(&mut upload_arguments, "fqbn", arguments.fqbn);
-    insert_option(&mut upload_arguments, "environment", arguments.environment);
-    insert_option(&mut upload_arguments, "port", arguments.port);
-    let uploaded = registry
-        .call("upload", Value::Object(upload_arguments))
-        .await?;
-    println!("{}", serde_json::to_string_pretty(&uploaded)?);
-    ensure_success(&uploaded, "Upload")
+    println!("{}", serde_json::to_string_pretty(&report)?);
+    ensure_success(
+        &report,
+        if arguments.upload {
+            "Build and upload"
+        } else {
+            "Compilation"
+        },
+    )
 }
 
 fn ensure_success(result: &Value, action: &str) -> Result<()> {
@@ -343,6 +352,9 @@ async fn run_call(arguments: CallArgs) -> Result<()> {
     let registry = make_registry(&arguments.project, arguments.allow)?;
     let result = registry.call(&tool, values).await?;
     println!("{}", serde_json::to_string_pretty(&result)?);
+    if result.get("success").is_some() {
+        ensure_success(&result, &tool)?;
+    }
     Ok(())
 }
 
@@ -386,4 +398,36 @@ fn failed_commands_propagate_to_exit_status() {
     assert!(ensure_success(&json!({"success":false}), "Compilation").is_err());
     assert!(ensure_success(&json!({}), "Upload").is_err());
     assert!(ensure_success(&json!({"success":true}), "Compilation").is_ok());
+}
+
+#[test]
+fn reviewed_upload_flags_require_explicit_upload() {
+    for flag in ["--sha256", "--usb-id"] {
+        assert!(Cli::try_parse_from(["kiln", "build", "--project", ".", flag, "example"]).is_err());
+    }
+    assert!(Cli::try_parse_from([
+        "kiln",
+        "build",
+        "--project",
+        ".",
+        "--upload",
+        "--port",
+        "test",
+        "--usb-id",
+        "sample",
+        "--sha256",
+        "example"
+    ])
+    .is_ok());
+    assert!(Cli::try_parse_from([
+        "kiln",
+        "build",
+        "--project",
+        ".",
+        "--upload",
+        "--verify",
+        "--sha256",
+        "example"
+    ])
+    .is_err());
 }

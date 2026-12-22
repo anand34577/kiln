@@ -217,7 +217,9 @@ impl KilnApp {
     /// node shows the state of the connection.
     fn link_chip(&mut self, ui: &mut Ui, colors: &Palette) {
         let arduino = self.project.as_ref().map(Project::kind) == Some(ProjectKind::Arduino);
-        let board = if arduino {
+        let board = if self.project.as_ref().map(Project::kind) == Some(ProjectKind::MicroPython) {
+            "MicroPython".into()
+        } else if arduino {
             board_label(&self.boards, &self.selected_board)
         } else {
             self.selected_environment.clone()

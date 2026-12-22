@@ -6,7 +6,6 @@ use std::{
 
 use kiln_build::{
     parse_environments, BackendRegistry, BuildBackend, BuildRequest, BuildResult, Target,
-    UploadRequest,
 };
 use kiln_core::{JobKind, JobManager, Settings};
 use kiln_insight::{explain::explain, source::search};
@@ -19,8 +18,10 @@ use crate::{tool_definitions, ApprovalPolicy, ToolError};
 pub use changes::{Change, Verdict};
 pub use insight::{Check, Health};
 
+mod bench;
 mod changes;
 mod insight;
+mod recovery;
 mod workbench;
 
 const MAX_FILE_BYTES: u64 = 2_000_000;
@@ -39,6 +40,8 @@ pub struct ToolRegistry {
     policy: ApprovalPolicy,
     default_target: Arc<Mutex<Target>>,
     default_port: Arc<Mutex<Option<String>>>,
+    bound_device: Arc<Mutex<Option<(String, String)>>>,
+    build_lock: Arc<tokio::sync::Mutex<()>>,
     last_build: Arc<Mutex<Option<BuildResult>>>,
     changes: Arc<Mutex<Vec<Change>>>,
     /// Edits are kept for review instead of written.
@@ -54,6 +57,7 @@ impl ToolRegistry {
         policy: ApprovalPolicy,
     ) -> Self {
         let default_target = match project.kind() {
+            ProjectKind::MicroPython => Target::micropython(),
             ProjectKind::Arduino => {
                 let id = kiln_build::arduino::locked_board(project.root())
                     .unwrap_or_else(|| settings.board.clone());
@@ -81,6 +85,8 @@ impl ToolRegistry {
             policy,
             default_target: Arc::new(Mutex::new(default_target)),
             default_port: Arc::new(Mutex::new(settings.port.clone())),
+            bound_device: Default::default(),
+            build_lock: Default::default(),
             last_build: Arc::new(Mutex::new(None)),
             changes: Arc::default(),
             proposing: false,
@@ -100,6 +106,20 @@ impl ToolRegistry {
     /// Follow the target and port chosen in the desktop app, so tool calls
     /// without explicit arguments build for the board the user sees.
     pub fn set_defaults(&self, target: Target, port: Option<String>) -> Result<(), ToolError> {
+        self.set_device_defaults(target, port, None)
+    }
+
+    pub fn set_device_defaults(
+        &self,
+        target: Target,
+        port: Option<String>,
+        usb_id: Option<String>,
+    ) -> Result<(), ToolError> {
+        *self
+            .bound_device
+            .lock()
+            .map_err(|_| ToolError::Internal("device selection is unavailable".into()))? =
+            port.clone().zip(usb_id);
         *self.lock_default_target()? = target;
         *self.lock_default_port()? = port;
         Ok(())
@@ -151,6 +171,14 @@ impl ToolRegistry {
             }
         };
         match name {
+            "component_catalog" => self.component_catalog(&arguments),
+            "debug_context" => self.debug_context(&arguments),
+            "bench_profile" => self.bench_profile(),
+            "serial_suite" => self.serial_suite(&arguments).await,
+            "esp_report" => self.esp_report(&arguments),
+            "micropython_plan" => Ok(kiln_build::micropython::plan(&self.project)?),
+            "inspect_release" => self.inspect_release(&arguments),
+            "restore_release" => self.restore_release(&arguments).await,
             "board_catalog" => self.board_catalog(&arguments).await,
             "board_options" => self.board_options(&arguments).await,
             "list_examples" => self.examples(&arguments).await,
@@ -262,7 +290,7 @@ impl ToolRegistry {
     fn get_build_log(&self) -> Result<Value, ToolError> {
         let build = self.lock_last_build()?.clone();
         Ok(json!({
-            "output": build.as_ref().map(|build| build.output.clone()).unwrap_or_default()
+            "output": build.as_ref().map(|build| log_excerpt(&build.output, MAX_LOG_CHARS)).unwrap_or_default()
         }))
     }
 
@@ -281,7 +309,17 @@ impl ToolRegistry {
     }
 
     fn list_ports(&self) -> Result<Value, ToolError> {
-        Ok(json!({ "ports": available_ports()? }))
+        let ports = available_ports()?;
+        let rows = ports
+            .iter()
+            .map(|p| {
+                let mut value = json!(p);
+                value["usb_id"] = json!(kiln_serial::identity::identity(p)
+                    .filter(|k| kiln_serial::identity::unique(&ports, k).is_some()));
+                value
+            })
+            .collect::<Vec<_>>();
+        Ok(json!({"ports":rows}))
     }
 
     async fn serial_read(&self, arguments: &Map<String, Value>) -> Result<Value, ToolError> {
@@ -292,12 +330,31 @@ impl ToolRegistry {
         let maximum = optional_usize(arguments, "max_bytes")?
             .unwrap_or(64_000)
             .clamp(1, 1_000_000);
-        let content = self
+        let expect = optional_string(arguments, "expect")?;
+        if expect
+            .as_ref()
+            .is_some_and(|s| s.is_empty() || s.len() > maximum.min(256))
+        {
+            return Err(ToolError::InvalidArguments(
+                "expect must fit within max_bytes and contain 1–256 UTF-8 bytes".into(),
+            ));
+        }
+        let capture = self
             .arbiter
             .service()
-            .read_for(&port, Duration::from_millis(duration_ms), maximum)
+            .capture(
+                &port,
+                Duration::from_millis(duration_ms),
+                maximum,
+                expect.as_deref(),
+            )
             .await?;
-        Ok(json!({ "port": port, "content": content }))
+        let matched = expect.map(|_| capture.reason == "matched");
+        Ok(
+            json!({ "port": port, "content": String::from_utf8_lossy(&capture.bytes),
+            "bytes": capture.bytes.len(), "reason": capture.reason, "matched": matched,
+            "success": matched.unwrap_or(capture.reason != "closed") }),
+        )
     }
 
     fn write_file(&self, arguments: &Map<String, Value>, create: bool) -> Result<Value, ToolError> {
@@ -346,16 +403,13 @@ impl ToolRegistry {
     }
 
     async fn select_board(&self, arguments: &Map<String, Value>) -> Result<Value, ToolError> {
-        let target = match self.project.kind() {
-            ProjectKind::Arduino => {
-                let fqbn = required_string(arguments, "fqbn")?;
-                Target::arduino(fqbn.clone(), fqbn)
-            }
-            ProjectKind::PlatformIo => {
-                let environment = required_string(arguments, "environment")?;
-                Target::platformio(environment)
-            }
+        let key = if self.project.kind() == ProjectKind::Arduino {
+            "fqbn"
+        } else {
+            "environment"
         };
+        required_string(arguments, key)?;
+        let target = self.target_from_arguments(arguments).await?;
         *self.lock_default_target()? = target.clone();
         Ok(json!({ "target": target }))
     }
@@ -367,26 +421,57 @@ impl ToolRegistry {
     }
 
     async fn compile(&self, arguments: &Map<String, Value>) -> Result<Value, ToolError> {
-        self.save_open_editors()?;
         let request = self.build_request(arguments).await?;
+        self.execute_build(request).await
+    }
+
+    async fn execute_build(&self, request: BuildRequest) -> Result<Value, ToolError> {
+        // A matrix, compile and upload can all touch the same output directory.
+        let _guard = self.build_lock.lock().await;
+        self.forget_build();
+        self.save_open_editors()?;
         let backend = self.backend()?;
-        let job = self.jobs.start(JobKind::Compile);
-        let result = match backend.build(request, job).await {
-            Ok(result) => result,
-            Err(error) => {
-                // The toolchain never ran, so what was built last is not what
-                // this project would produce now.
-                self.forget_build();
-                return Err(error.into());
-            }
-        };
+        let target = request.target.id.clone();
+        let port = request.port.clone();
+        let uploading = request.upload;
+        let usb_id = request.usb_id.clone();
+        let job = self.jobs.start(if uploading {
+            JobKind::Upload
+        } else {
+            JobKind::Compile
+        });
+        let paused = port
+            .as_deref()
+            .filter(|_| uploading)
+            .and_then(|p| self.arbiter.pause(p));
+        let result = backend.build(request, job).await;
+        let monitor_error =
+            paused.and_then(|p| self.arbiter.resume_checked(&p, usb_id.as_deref()).err());
+        if let Some(error) = &monitor_error {
+            tracing::warn!(%error, "could not resume the serial monitor after upload");
+        }
+        let result = result?;
         self.remember_build(&result);
-        Ok(summarize_build(&result))
+        let mut report = summarize_build(&result);
+        report["target"] = json!(target);
+        if uploading {
+            report["port"] = json!(port);
+            report["usb_id"] = json!(usb_id);
+            if let Some(error) = monitor_error {
+                report["monitor_error"] = json!(error.to_string());
+            }
+        }
+        Ok(report)
     }
 
     fn serial_open(&self, arguments: &Map<String, Value>) -> Result<Value, ToolError> {
         let port = required_string(arguments, "port")?;
-        let baud = optional_u64(arguments, "baud")?.unwrap_or(115_200) as u32;
+        let baud = u32::try_from(optional_u64(arguments, "baud")?.unwrap_or(115_200))
+            .ok()
+            .filter(|b| *b > 0)
+            .ok_or_else(|| {
+                ToolError::InvalidArguments("baud must be between 1 and 4294967295".into())
+            })?;
         let session = self.arbiter.service().open(port.clone(), baud)?;
         Ok(json!({ "port": session.port_name(), "baud": session.baud_rate() }))
     }
@@ -397,41 +482,110 @@ impl ToolRegistry {
         Ok(json!({ "port": port, "closed": true }))
     }
 
-    async fn upload(&self, arguments: &Map<String, Value>) -> Result<Value, ToolError> {
-        self.save_open_editors()?;
-        let request = self.build_request(arguments).await?;
-        if self.project.kind() == ProjectKind::Arduino && request.port.is_none() {
+    /// Bind implicit defaults before showing an approval. Later selection changes
+    /// must never redirect an already reviewed upload.
+    pub async fn upload_plan(&self, arguments: &Value) -> Result<Value, ToolError> {
+        let args = arguments
+            .as_object()
+            .ok_or_else(|| ToolError::InvalidArguments("Expected upload arguments".into()))?;
+        let request = self.upload_request(args).await?;
+        let key = if request.target.fqbn.is_some() {
+            "fqbn"
+        } else {
+            "environment"
+        };
+        let mut plan = json!({(key):request.target.id, "port":request.port, "verify":request.verify_upload,
+            "verbose":request.verbose, "clean":request.clean});
+        if self.project.kind() == ProjectKind::MicroPython {
+            plan.as_object_mut().unwrap().remove("environment");
+            plan["file"] = json!("main.py");
+            let preview = kiln_build::micropython::plan(&self.project)?;
+            if optional_string(args, "sha256")?.is_some_and(|d| preview["sha256"] != d) {
+                return Err(ToolError::InvalidArguments(
+                    "MicroPython files changed. Request a new plan.".into(),
+                ));
+            }
+            plan["files"] = preview["files"].clone();
+            plan["sha256"] = preview["sha256"].clone();
+        }
+        if let Some(id) = request.usb_id {
+            plan["usb_id"] = json!(id);
+        }
+        Ok(plan)
+    }
+
+    fn expected_device(
+        &self,
+        port: &str,
+        args: &Map<String, Value>,
+    ) -> Result<Option<String>, ToolError> {
+        let supplied = optional_string(args, "usb_id")?;
+        let bound = self
+            .bound_device
+            .lock()
+            .map_err(|_| ToolError::Internal("device selection is unavailable".into()))?;
+        if let Some((_, key)) = bound.as_ref().filter(|(name, _)| name == port) {
+            if supplied.as_ref().is_some_and(|id| id != key) {
+                return Err(ToolError::InvalidArguments("The supplied USB identity differs from the selected device. Select the intended port again.".into()));
+            }
+            return Ok(Some(key.clone()));
+        }
+        Ok(supplied)
+    }
+
+    async fn upload_request(&self, args: &Map<String, Value>) -> Result<BuildRequest, ToolError> {
+        let mut request = self.build_request(args).await?;
+        if self.project.kind() != ProjectKind::MicroPython && args.contains_key("sha256") {
+            return Err(ToolError::InvalidArguments("A build upload digest is only supported for MicroPython. For archived firmware use restore_release.".into()));
+        }
+        if request.port.as_deref().is_none_or(|p| p.trim().is_empty()) {
             return Err(ToolError::InvalidArguments(
-                "an upload port is required for Arduino projects".into(),
+                "Choose a port before uploading".into(),
             ));
         }
-        let mut upload = UploadRequest::from_build(&request);
-        upload.verify = optional_bool(arguments, "verify")?.unwrap_or(false);
-        let backend = self.backend()?;
-        let job = self.jobs.start(JobKind::Upload);
-        let paused = request
-            .port
-            .as_deref()
-            .and_then(|port| self.arbiter.pause(port));
-        let result = backend.upload(upload, job).await;
-        if let Some(paused) = paused {
-            if let Err(error) = self.arbiter.resume(&paused) {
-                tracing::warn!(%error, "could not resume the serial monitor after upload");
-            }
+        request.upload = true;
+        request.usb_id = self.expected_device(request.port.as_deref().unwrap_or_default(), args)?;
+        if request.usb_id.is_none() {
+            let ports = available_ports()?;
+            request.usb_id = ports
+                .iter()
+                .find(|p| Some(&p.name) == request.port.as_ref())
+                .and_then(kiln_serial::identity::identity);
         }
-        let result = result?;
-        self.remember_build(&result);
-        Ok(summarize_build(&result))
+        request.verify_upload = optional_bool(args, "verify")?.unwrap_or(false);
+        if request.verify_upload && self.project.kind() != ProjectKind::Arduino {
+            return Err(ToolError::InvalidArguments(
+                "verify is only available for Arduino uploads".into(),
+            ));
+        }
+        Ok(request)
+    }
+
+    async fn upload(&self, arguments: &Map<String, Value>) -> Result<Value, ToolError> {
+        let mut request = self.upload_request(arguments).await?;
+        if self.project.kind() == ProjectKind::MicroPython {
+            request.python_digest = Some(required_string(arguments, "sha256").map_err(|_| {
+                ToolError::InvalidArguments(
+                    "Call micropython_plan and provide its reviewed sha256".into(),
+                )
+            })?);
+        }
+        self.execute_build(request).await
     }
 
     fn serial_write(&self, arguments: &Map<String, Value>) -> Result<Value, ToolError> {
         let port = required_string(arguments, "port")?;
         let mut bytes = required_string(arguments, "content")?.into_bytes();
         match optional_string(arguments, "line_ending")?.as_deref() {
-            Some("\\n") | Some("\n") => bytes.push(b'\n'),
-            Some("\\r\\n") | Some("\r\n") => bytes.extend_from_slice(b"\r\n"),
-            Some("\\r") | Some("\r") => bytes.push(b'\r'),
-            _ => {}
+            Some("LF") | Some("\\n") | Some("\n") => bytes.push(b'\n'),
+            Some("CRLF") | Some("\\r\\n") | Some("\r\n") => bytes.extend_from_slice(b"\r\n"),
+            Some("CR") | Some("\\r") | Some("\r") => bytes.push(b'\r'),
+            None | Some("") => {}
+            _ => {
+                return Err(ToolError::InvalidArguments(
+                    "Use LF, CR, CRLF or an empty line ending".into(),
+                ))
+            }
         }
         let session = self.arbiter.service().session(&port).ok_or_else(|| {
             ToolError::InvalidArguments(format!("serial port {port} is not open"))
@@ -461,9 +615,16 @@ impl ToolRegistry {
         arguments: &Map<String, Value>,
     ) -> Result<BuildRequest, ToolError> {
         let target = self.target_from_arguments(arguments).await?;
+        if target.id.trim().is_empty() {
+            return Err(ToolError::InvalidArguments(
+                "Choose a build target first".into(),
+            ));
+        }
         let mut request = BuildRequest::new(self.project.root().to_path_buf(), target);
         request.port = self.port_from_arguments(arguments)?;
         request.verbose = optional_bool(arguments, "verbose")?.unwrap_or(false);
+        request.jobs = self.settings.build_jobs;
+        request.warnings = self.settings.warning_level.clone();
         request.clean = optional_bool(arguments, "clean")?.unwrap_or(false);
         Ok(request)
     }
@@ -472,8 +633,31 @@ impl ToolRegistry {
         &self,
         arguments: &Map<String, Value>,
     ) -> Result<Target, ToolError> {
+        let (key, wrong) = match self.project.kind() {
+            ProjectKind::MicroPython => {
+                if arguments.contains_key("fqbn") || arguments.contains_key("environment") {
+                    return Err(ToolError::InvalidArguments(
+                        "MicroPython uses main.py without a board or environment argument".into(),
+                    ));
+                }
+                return Ok(Target::micropython());
+            }
+            ProjectKind::Arduino => ("fqbn", "environment"),
+            ProjectKind::PlatformIo => ("environment", "fqbn"),
+        };
+        if arguments.get(wrong).is_some_and(|value| !value.is_null()) {
+            return Err(ToolError::InvalidArguments(format!(
+                "Use {key} for this project instead of {wrong}"
+            )));
+        }
+        if optional_string(arguments, key)?.is_some_and(|name| name.trim().is_empty()) {
+            return Err(ToolError::InvalidArguments(format!(
+                "{key} cannot be blank"
+            )));
+        }
         let default = self.lock_default_target()?.clone();
         match self.project.kind() {
+            ProjectKind::MicroPython => Ok(Target::micropython()),
             ProjectKind::Arduino => {
                 let fqbn = optional_string(arguments, "fqbn")?
                     .or(default.fqbn)
@@ -649,13 +833,26 @@ fn explained(result: &BuildResult) -> Vec<Value> {
 fn summarize_build(result: &BuildResult) -> Value {
     json!({
         "success": result.success,
+        "diagnosis": kiln_insight::explain::diagnose(&result.output,result.success),
         "duration_ms": result.duration.as_millis() as u64,
         "build_dir": path_string(&result.build_dir),
         "diagnostics": explained(result),
         "size": result.size.clone(),
         "artifacts": result.artifacts.iter().map(path_string).collect::<Vec<_>>(),
-        "output": truncate(&result.output, MAX_LOG_CHARS),
+        "output": log_excerpt(&result.output, MAX_LOG_CHARS),
     })
+}
+
+/// Compiler and uploader failures usually appear at the end of verbose logs.
+fn log_excerpt(value: &str, maximum: usize) -> String {
+    const OMITTED: &str = "\n… output truncated …\n";
+    if value.len() <= maximum {
+        return value.to_owned();
+    }
+    let available = maximum.saturating_sub(OMITTED.len());
+    let head = value.floor_char_boundary(available / 3);
+    let tail = value.ceil_char_boundary(value.len() - (available - head));
+    format!("{}{}{}", &value[..head], OMITTED, &value[tail..])
 }
 
 fn truncate(value: &str, maximum: usize) -> String {
@@ -732,7 +929,7 @@ mod tests {
     use kiln_core::EventBus;
     use kiln_serial::SerialService;
 
-    fn registry(project: Project, policy: ApprovalPolicy) -> ToolRegistry {
+    pub(super) fn registry(project: Project, policy: ApprovalPolicy) -> ToolRegistry {
         registry_with(project, Settings::default(), policy)
     }
 
@@ -767,6 +964,154 @@ mod tests {
             duration: Duration::ZERO,
             size: Default::default(),
         }
+    }
+
+    #[test]
+    fn long_build_logs_keep_the_error_and_respect_utf8_boundaries() {
+        let output = format!("compiler {}missing header", "板".repeat(100));
+        let text = log_excerpt(&output, 80);
+        assert!(text.len() <= 80);
+        assert!(text.starts_with("compiler") && text.ends_with("missing header"));
+    }
+
+    #[tokio::test]
+    async fn upload_rebuilds_and_forgets_stale_firmware_on_failure() {
+        let directory = tempfile::tempdir().unwrap();
+        let project = Project::create_arduino(directory.path(), "Blink").unwrap();
+        let registry = registry_with(
+            project,
+            without_toolchain(),
+            ApprovalPolicy::with_allowed(["upload"]),
+        );
+        for args in [
+            json!({"port":" "}),
+            json!({"environment":"dev","port":"COM2"}),
+            json!({"fqbn":"","port":"COM2"}),
+        ] {
+            assert!(matches!(
+                registry.call("upload", args).await,
+                Err(ToolError::InvalidArguments(_))
+            ));
+        }
+        registry.remember_build(&built(None));
+        assert!(registry
+            .call("upload", json!({"port":"COM2","fqbn":"arduino:avr:uno"}))
+            .await
+            .is_err());
+        assert!(registry.last_build().is_none());
+    }
+
+    #[tokio::test]
+    async fn invalid_serial_arguments_fail_before_opening_a_device() {
+        let directory = tempfile::tempdir().unwrap();
+        let project = Project::create_arduino(directory.path(), "Blink").unwrap();
+        let registry = registry(project, ApprovalPolicy::default());
+        for (name, args) in [
+            (
+                "serial_open",
+                json!({"port":"invalid","baud":4294967297u64}),
+            ),
+            ("serial_open", json!({"port":"invalid","baud":0})),
+            (
+                "serial_read",
+                json!({"port":"invalid","expect":"ready","max_bytes":2}),
+            ),
+            (
+                "serial_write",
+                json!({"port":"invalid","content":"hello","line_ending":"unknown"}),
+            ),
+        ] {
+            assert!(matches!(
+                registry.call_approved(name, args).await,
+                Err(ToolError::InvalidArguments(_))
+            ));
+        }
+    }
+
+    #[tokio::test]
+    async fn bench_tools_expose_templates_and_debug_without_writes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let project = Project::create_arduino(tmp.path(), "Blink").unwrap();
+        let r = registry(project, ApprovalPolicy::default());
+        let catalog = r
+            .call(
+                "component_catalog",
+                json!({"query":"LCD","template":"DisplayCounter"}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(catalog["components"].as_array().unwrap().len(), 1);
+        assert!(catalog["source"]
+            .as_str()
+            .unwrap()
+            .contains("LiquidCrystal"));
+        let context = r
+            .call("debug_context", json!({"serial":"ready"}))
+            .await
+            .unwrap();
+        assert!(context["last_build"].is_null());
+        assert_eq!(context["serial_tail"], "ready");
+        let esp = r
+            .call("esp_report", json!({"serial":"rst:0x1\nboot"}))
+            .await
+            .unwrap();
+        assert_eq!(esp["reset"], "rst:0x1");
+        assert!(r
+            .call("esp_report", json!({"path":"../secret"}))
+            .await
+            .is_err());
+        assert!(r
+            .call("serial_suite", json!({"port":"test","expect":[]}))
+            .await
+            .is_err());
+        let profile = r.call("bench_profile", json!({})).await.unwrap();
+        assert!(profile.get("pins").is_some());
+        assert!(profile.get("user").is_none());
+    }
+
+    #[tokio::test]
+    async fn reviewed_upload_keeps_the_desktop_identity_even_if_the_port_was_reused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let project = Project::create_arduino(tmp.path(), "Blink").unwrap();
+        let r = registry(project, ApprovalPolicy::default());
+        r.set_device_defaults(
+            Target::arduino("arduino:avr:uno", "Uno"),
+            Some("demo".into()),
+            Some("usb-A".into()),
+        )
+        .unwrap();
+        let plan = r.upload_plan(&json!({})).await.unwrap();
+        assert_eq!(plan["usb_id"], "usb-A");
+        assert!(r
+            .upload_plan(&json!({"port":"demo","usb_id":"usb-B"}))
+            .await
+            .is_err());
+    }
+
+    #[tokio::test]
+    async fn python_projects_use_the_entry_point_and_keep_upload_gated() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tmp.path().join("main.py"), "print('alive')").unwrap();
+        let project = Project::open(tmp.path()).unwrap();
+        assert_eq!(project.kind(), ProjectKind::MicroPython);
+        assert_eq!(project.main_file().unwrap(), PathBuf::from("main.py"));
+        let r = registry(project, ApprovalPolicy::default());
+        assert!(matches!(
+            r.call("upload", json!({})).await,
+            Err(ToolError::ApprovalRequired(_))
+        ));
+        let plan = r.upload_plan(&json!({"port":"COM22"})).await.unwrap();
+        assert_eq!(plan["file"], "main.py");
+        let preview = r.call("micropython_plan", json!({})).await.unwrap();
+        assert_eq!(plan["sha256"], preview["sha256"]);
+        std::fs::write(tmp.path().join("new_module.py"), "pass").unwrap();
+        let error = r.call_approved("upload", plan.clone()).await.unwrap_err();
+        assert!(error.to_string().contains("micropython_plan"), "{error}");
+        assert!(plan.get("environment").is_none());
+        assert!(r
+            .call("compile", json!({"fqbn":"arduino:avr:uno"}))
+            .await
+            .is_err());
     }
 
     #[tokio::test]
@@ -1214,6 +1559,7 @@ mod tests {
             )
             .await
             .expect("a broken toolchain is a result, not a crash");
+        assert_eq!(rows["success"], false);
         let builds = rows["builds"].as_array().unwrap();
         assert_eq!(builds.len(), 2);
         assert_eq!(builds[0]["target"], "arduino:avr:uno");

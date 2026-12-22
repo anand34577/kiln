@@ -5,7 +5,7 @@
 <p align="center">
   <a href="https://github.com/anand34577/kiln/actions/workflows/ci.yml"><img src="https://github.com/anand34577/kiln/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <img src="https://img.shields.io/badge/licence-GPL--3.0-blue" alt="Licence: GPL-3.0">
-  <img src="https://img.shields.io/badge/version-0.6.0-informational" alt="Version 0.6.0">
+  <img src="https://img.shields.io/badge/version-0.7.0-informational" alt="Version 0.7.0">
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey" alt="Windows, Linux and macOS">
 </p>
 
@@ -13,7 +13,7 @@
 
 # Build your first Arduino sketch without a board
 
-Kiln is a desktop IDE for Arduino and PlatformIO. Open **Try Blink**, choose **Tests**,
+Kiln is a desktop IDE for Arduino, PlatformIO and MicroPython. Open **Try Blink**, choose **Tests**,
 enter `led:1` under **Expected serial text** and select **Build & simulate**.
 The bundled compiler builds your sketch and the Uno simulator checks what it prints.
 You can try this offline, before you plug in a USB cable.
@@ -54,9 +54,9 @@ Take the files from [Releases](https://github.com/anand34577/kiln/releases).
 
 | Platform | File |
 | --- | --- |
-| Windows 10/11, 64-bit | `kiln-0.6.0-windows-x86_64-setup.exe` (installer) or `kiln-0.6.0-windows-x86_64.zip` (portable) |
-| Linux x86-64 | `kiln-0.6.0-linux-x86_64.tar.gz` |
-| macOS (Apple silicon) | `kiln-0.6.0-macos-aarch64.tar.gz` |
+| Windows 10/11, 64-bit | `kiln-0.7.0-windows-x86_64-setup.exe` (installer) or `kiln-0.7.0-windows-x86_64.zip` (portable) |
+| Linux x86-64 | `kiln-0.7.0-linux-x86_64.tar.gz` |
+| macOS (Apple silicon) | `kiln-0.7.0-macos-aarch64.tar.gz` |
 
 The installer needs no administrator rights and can add a desktop shortcut and a `PATH`
 entry; both are optional. Uninstalling keeps your settings and projects. The portable ZIP
@@ -181,10 +181,39 @@ Kiln can answer questions about the project and make changes with your approval.
    can write files and run builds. Uploading, deleting files and installing packages always
    pause for **Allow once**.
 
-The same tools are available to external agents over MCP; see [the MCP guide](docs/mcp.md).
+External agents can use the same tools over MCP. Follow the
+[worked Blink example](docs/mcp.md#from-a-sketch-to-a-verified-board) to check
+pin use, simulate serial output, review an upload and test the physical board.
+
+For a build-only check from the repository root, run the following command.
+
+```sh
+kiln call verify_matrix '{"targets":["arduino:avr:uno","arduino:avr:nano:cpu=atmega328"]}' --project examples/Blink
+```
+
+The JSON includes one result per board. A failed target gives the command a
+nonzero exit status. For Arduino uploads, `kiln build --upload --verify` accepts
+the same `--project`, `--fqbn` and `--port` options and prints one JSON report.
+Bind uploads to a unique device with `--usb-id`. For MicroPython, review
+`kiln call micropython_plan '{}' --project .` first and pass its top-level
+`--sha256` digest when uploading.
 
 No live model provider was tested while building this release, so check the endpoint you
 intend to use before relying on it.
+
+## Device workflows
+
+- **Dashboard → Devices** identifies a board by its USB serial number when available.
+  Save the target, port identity and baud rate in **Builds**.
+- **Serial lab** saves commands, checks a sequence of messages and stops recordings on a trigger.
+- **Components** finds sample projects by part, library or signal. **Wiring** overlays sketch pin use and exports a table.
+- **ESP32** inspects a project partition CSV and the latest serial trace.
+- **Releases** checks archived images before restoring supported Arduino and PlatformIO firmware. Inspect UF2 files offline and review original Pico transfers in the desktop.
+- **MicroPython** opens a project containing `main.py`. Verify uses host Python 3 for syntax checking.
+  Upload previews the module list before mpremote stages and verifies each file. Back up the board first.
+
+See the [workbench guide](docs/WORKBENCH.md) for supported recipes and the
+[developer guide](docs/DEVELOPING.md) for reproducible tests.
 
 ## Configuration
 
@@ -247,7 +276,7 @@ Preferences > Tools shows where each tool was found. A damaged `settings.toml` i
 - [Wiki](https://github.com/anand34577/kiln/wiki): installation, first sketch, boards,
   debugging and troubleshooting, written for someone new to the project
 - [Quick start](docs/quick-start.md): the dashboard, tests without hardware, and daily tasks
-- [MCP and agents](docs/mcp.md): all 37 tools, approvals and client setup
+- [MCP and agents](docs/mcp.md): all 45 tools, approvals and client setup
 - [Plugins](docs/plugins.md): sandboxed WebAssembly commands
 - [Releasing and updates](docs/releasing.md): packaging and the update feed
 - [Third-party inventory](docs/THIRD-PARTY.md): every bundled tool and library, with versions

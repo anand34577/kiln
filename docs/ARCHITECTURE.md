@@ -17,7 +17,7 @@ Desktop UI                 CLI                 External MCP client
     +---- direct build ----+                       Built-in AgentService
                             |                               |
                             v                               v
-                     arduino-cli / pio              same ToolRegistry
+                     CLI / pio / Python             same ToolRegistry
 ```
 
 The GUI Verify/Upload buttons call a build backend directly after the user clicks them. The built-in agent and MCP server share `ToolRegistry`, so file sandboxing and tool approvals are consistent between those two entry points. The standalone MCP process has its own project/editor state; it does not forward edits into an open GUI yet.
@@ -29,7 +29,7 @@ The GUI Verify/Upload buttons call a build backend directly after the user click
 | `kiln-app` | `eframe` application, docked views, themes, native dialogs, CLI parsing, and Tokio runtime wiring |
 | `kiln-core` | Event bus, bounded jobs and cancellation, and TOML settings |
 | `kiln-project` | Project detection, canonical workspace paths, file APIs, rope documents, undo/redo, and the single-writer editor service |
-| `kiln-build` | Backend trait, direct subprocess runner, Arduino/PlatformIO adapters, diagnostics, size reports, and artifacts |
+| `kiln-build` | Backend trait, direct subprocess runner, Arduino, PlatformIO and MicroPython adapters, diagnostics, size reports, and artifacts |
 | `kiln-insight` | Read-only analysis: symbols and references, pins, memory by symbol, build-message explanations, ESP crash decoding |
 | `kiln-git` | Status, diffs, staging, commits, branches and history through the `git` program |
 | `kiln-lsp` | Language server client: JSON-RPC over stdio, position encodings, one request kind per editor feature |
@@ -63,7 +63,11 @@ Everything the shell needs from the rest of the system still arrives as `Command
 
 ## Build backends
 
-`BuildBackend` defines detection, targets, build, upload, clean, debug-launch metadata, compile-database generation, and language-server launch metadata. The registry selects Arduino or PlatformIO from the project kind.
+`BuildBackend` defines detection, targets, build, upload, clean, debug-launch metadata, compile-database generation, and language-server launch metadata. The registry selects Arduino, PlatformIO or MicroPython from the project kind. Desktop and standalone registries use an OS advisory lock on .kiln/build.lock for project builds. Failure to acquire it stops the second build. The lock applies only to cooperating Kiln operations on the same project. A separate per-user advisory lock reserves a port across cooperating Kiln projects and processes. The serial worker drops it after closing the port. Uploaders and hardware test processes retain their lease through the operation.
+
+### MicroPython
+
+A main.py folder without platformio.ini or a sketch selects the MicroPython backend. The desktop and MCP share a bounded, ordered snapshot. A SHA-256 over the paths and individual digests binds approval to the exact files. The backend recollects the snapshot under the project lock and checks the staged bytes with isolated host Python. The mpremote transport runs a bundled helper on the board, copies to numbered staging paths, verifies hashes and promotes files with a pending marker and backups. On a handled failure the helper attempts rollback. An interrupted transaction can resume recovery with the identical plan. There is no C++ compilation database for this backend.
 
 ### Arduino
 
@@ -73,6 +77,8 @@ Everything the shell needs from the rest of the system still arrives as `Command
 - Parses GCC/Clang diagnostics and attempts to map generated `.ino.cpp` locations back to source files through `#line` directives. Complex multi-tab mappings still need broader tests.
 
 ### PlatformIO
+
+Archived recovery is a separate path. It compares an allowlisted AVR, ESP32-C3 or STM32 recipe and the original configuration digest during inspection and again under the lock. It generates a temporary project without project sources, custom board definitions or project hooks. The no-build operation uses a private build directory with automatic cleaning disabled. Any error stops recovery. The C3 path supplies a bundled PlatformIO pre-script for reviewed auxiliary images. The normal build path below can compile current sources. The desktop Pico path exclusively creates a UF2 file after a separate drive selection and confirmation. It is unavailable over MCP. An optional external OpenSSH allowed signers policy covers the exact manifest bytes in all inspection and recovery paths.
 
 - Reads `[env:...]` names without evaluating interpolation or executing project code.
 - Runs `pio run --project-dir ...` for build, upload, clean, and compile-database operations.
@@ -99,7 +105,7 @@ The UI is not yet proven against the planned typing-latency, memory, startup, or
 
 ## Serial ownership
 
-`PortArbiter` closes a monitor on the same named port before upload and attempts to reopen that name afterward. It does not yet wait for re-enumeration or match a replacement port by VID/PID/serial number. Boards that reset into a different port name can therefore lose the monitor after upload.
+PortArbiter releases a monitor before upload. A bound upload checks the USB vendor, product and serial against a fresh enumeration, and monitor resume checks the same identity. The desktop retries and can follow a uniquely identified board to a different port. Standalone agents receive monitor_error on a failed resume after a completed tool run. Serial sessions have one exclusive timed reader with packet remainder buffering.
 
 ## Integrated terminal
 

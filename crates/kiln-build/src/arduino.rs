@@ -165,6 +165,7 @@ impl ArduinoBackend {
 
     async fn build_inner(&self, request: BuildRequest, job: JobHandle) -> Result<BuildResult> {
         validate_build_dir(&request)?;
+        let _lock = crate::backend::project_lock(&request.project_root)?;
         if let Some(board) = locked_board(&request.project_root) {
             if board != fqbn(&request.target)? {
                 return Err(BuildError::InvalidRequest(format!(
@@ -214,19 +215,37 @@ impl ArduinoBackend {
                 }
             }
         }
-        if request.upload {
-            command = command.arg("--upload");
-            if let Some(port) = &request.port {
-                command = command.arg("--port").arg(port);
-            }
-        }
         command = command.arg(path_arg(&request.project_root));
         let cancellation = job.cancellation();
-        let process = run_streaming(&command, Some(job), cancellation).await?;
+        let mut process = run_streaming(&command, Some(job.clone()), cancellation.clone()).await?;
+        if request.upload && process.success {
+            if cancellation.is_cancelled() {
+                return Err(BuildError::Cancelled);
+            }
+            // Recheck the approved USB identity after compilation, just before the vendor uploader.
+            let uploaded = self
+                .upload_inner(UploadRequest::from_build(&request), job)
+                .await?;
+            process.success = uploaded.success;
+            process.duration += uploaded.duration;
+            process.output.push_str("\n--- Upload ---\n");
+            process.output.push_str(&uploaded.output);
+        }
         Ok(result_from_process(process, request.build_dir))
     }
 
     async fn upload_inner(&self, request: UploadRequest, job: JobHandle) -> Result<BuildResult> {
+        let _lease = request
+            .port
+            .as_deref()
+            .map(kiln_serial::identity::reserve)
+            .transpose()
+            .map_err(|e| BuildError::InvalidRequest(e.to_string()))?;
+        kiln_serial::identity::confirm(
+            request.port.as_deref().unwrap_or_default(),
+            request.usb_id.as_deref(),
+        )
+        .map_err(|e| BuildError::InvalidRequest(e.to_string()))?;
         if !request.build_dir.is_dir() {
             return Err(BuildError::InvalidRequest(
                 "no compiled binaries found; compile the sketch before uploading".into(),
@@ -297,7 +316,10 @@ impl BuildBackend for ArduinoBackend {
     }
 
     async fn upload(&self, request: UploadRequest, job: JobHandle) -> Result<BuildResult> {
-        let result = self.upload_inner(request, job.clone()).await;
+        let result = match crate::backend::project_lock(&request.project_root) {
+            Ok(_guard) => self.upload_inner(request, job.clone()).await,
+            Err(e) => Err(e),
+        };
         finish_job(&job, &result);
         result
     }
@@ -335,7 +357,7 @@ impl BuildBackend for ArduinoBackend {
     }
 }
 
-fn finish_job(job: &JobHandle, result: &Result<BuildResult>) {
+pub(crate) fn finish_job(job: &JobHandle, result: &Result<BuildResult>) {
     match result {
         Ok(build) if build.success => job.finish(JobStatus::Succeeded, None),
         Ok(build) => job.finish(
@@ -519,4 +541,60 @@ mod tests {
         let wire = found.iter().find(|example| example.library == "Wire");
         assert!(wire.unwrap().path.is_dir());
     }
+}
+
+#[tokio::test]
+async fn upload_only_runs_after_success_and_checks_device_again() {
+    use kiln_core::{EventBus, JobKind, JobManager};
+    let tmp = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(tmp.path()).unwrap();
+    // Build a private stand-in, so this test cannot reach a real uploader.
+    let stub = root.join("vendor.rs");
+    let executable = root.join(format!("vendor tool{}", std::env::consts::EXE_SUFFIX));
+    std::fs::write(
+        &stub,
+        r#"
+        use std::{fs,path::Path};
+        fn main(){
+            let args:Vec<_>=std::env::args().collect();
+            let root=Path::new(args.last().unwrap());
+            if args[1]=="compile" {
+                assert!(!args.iter().any(|a|a=="--upload"));
+                if root.join("fail").exists(){std::process::exit(1);}
+                fs::write(root.join("compiled"),"ok").unwrap();
+            }else{
+                assert_eq!(args[1],"upload");
+                assert!(root.join("compiled").exists());
+                assert!(args.iter().any(|a|a=="--verify"));
+                assert!(args.iter().any(|a|a=="--input-dir"));
+                assert!(args.windows(2).any(|pair|pair==["--port","dummy"]));
+                fs::write(root.join("flashed"),"ok").unwrap();
+            }
+        }
+    "#,
+    )
+    .unwrap();
+    let status = std::process::Command::new("rustc")
+        .arg(&stub)
+        .arg("-o")
+        .arg(&executable)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let backend = ArduinoBackend::new(executable, vec![]);
+    let mut request = BuildRequest::new(root.clone(), Target::arduino("arduino:avr:uno", "Uno"));
+    request.upload = true;
+    request.verify_upload = true;
+    request.port = Some("dummy".into());
+    let job = || JobManager::new(EventBus::default()).start(JobKind::Upload);
+    std::fs::write(root.join("fail"), "").unwrap();
+    assert!(!backend.build(request.clone(), job()).await.unwrap().success);
+    assert!(!root.join("flashed").exists());
+    std::fs::remove_file(root.join("fail")).unwrap();
+    request.usb_id = Some("missing-device".into());
+    assert!(backend.build(request.clone(), job()).await.is_err());
+    assert!(root.join("compiled").exists() && !root.join("flashed").exists());
+    request.usb_id = None;
+    assert!(backend.build(request, job()).await.unwrap().success);
+    assert!(root.join("flashed").exists());
 }

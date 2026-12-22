@@ -12,6 +12,8 @@ use crate::{ProjectError, Result};
 pub enum ProjectKind {
     Arduino,
     PlatformIo,
+    #[serde(rename = "micropython")]
+    MicroPython,
 }
 
 /// A canonical project root. All file APIs accept paths relative to this root.
@@ -127,6 +129,7 @@ impl Project {
                     .find(|path| path.extension().is_some_and(|ext| ext == "ino"))
                     .ok_or_else(|| ProjectError::InvalidProject("no .ino file found".into()))
             }
+            ProjectKind::MicroPython => Ok("main.py".into()),
             ProjectKind::PlatformIo => Ok(PathBuf::from("platformio.ini")),
         }
     }
@@ -267,8 +270,11 @@ fn detect_kind(root: &Path) -> Result<ProjectKind> {
     if has_sketch {
         return Ok(ProjectKind::Arduino);
     }
+    if root.join("main.py").is_file() {
+        return Ok(ProjectKind::MicroPython);
+    }
     Err(ProjectError::InvalidProject(format!(
-        "{} contains neither platformio.ini nor an .ino file",
+        "{} needs platformio.ini, an .ino file or main.py",
         root.display()
     )))
 }

@@ -110,6 +110,7 @@ impl ToolRegistry {
         let root = self.project.root();
         let target = self.lock_default_target()?.clone();
         let folder = match self.project.kind() {
+            ProjectKind::MicroPython => return Ok(None),
             ProjectKind::Arduino => {
                 kiln_build::BuildRequest::new(root.to_path_buf(), target).build_dir
             }
@@ -148,6 +149,7 @@ impl ToolRegistry {
         let mut checks = Vec::new();
         let backend = self.backend()?;
         let (tool, setting) = match self.project.kind() {
+            ProjectKind::MicroPython => ("Python", "Install Python 3 for syntax checks."),
             ProjectKind::Arduino => (
                 "Arduino CLI",
                 "Install Arduino CLI, or set its path in Preferences, Build.",
@@ -263,6 +265,21 @@ impl ToolRegistry {
         });
 
         let sources = self.sources()?;
+        if self.project.kind() == ProjectKind::MicroPython {
+            let remote = kiln_build::CommandSpec::new("mpremote").arg("version");
+            checks.push(
+                match tokio::time::timeout(limit, kiln_build::run_capture(&remote)).await {
+                    Ok(Ok(r)) if r.success => Check::good("mpremote", r.output.trim()),
+                    _ => Check::bad(
+                        "mpremote",
+                        Health::Attention,
+                        "Device transfer unavailable",
+                        "Install mpremote on PATH to deploy Python modules.",
+                    ),
+                },
+            );
+            return Ok(checks);
+        }
         let missing: Vec<_> = ["setup", "loop"]
             .into_iter()
             .filter(|name| {
