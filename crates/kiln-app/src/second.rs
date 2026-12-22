@@ -3,8 +3,9 @@ use crate::{
     components::{combo, text_button, ButtonKind},
     monitor::Monitor,
     theme::{SPACE_SM, SPACE_XS},
+    toast::TargetEvent,
 };
-use kiln_serial::{service::SerialEvent, SerialSession};
+use kiln_serial::{service::SerialEvent, SerialPortInfo, SerialSession};
 use std::{fs::File, io::Write, sync::Arc};
 
 #[derive(Default)]
@@ -16,6 +17,7 @@ pub(crate) struct Second {
     baud: u32,
     monitor: Monitor,
     input: String,
+    expanded: bool,
 }
 impl Second {
     pub fn connected(&self) -> bool {
@@ -23,6 +25,19 @@ impl Second {
     }
     pub fn owns(&self, port: &str) -> bool {
         self.connected() && self.port.eq_ignore_ascii_case(port)
+    }
+    pub fn disconnect_missing(&mut self, ports: &[SerialPortInfo]) -> Option<String> {
+        if !self.connected()
+            || ports
+                .iter()
+                .any(|port| port.name.eq_ignore_ascii_case(&self.port))
+        {
+            return None;
+        }
+        let session = self.session.take()?;
+        session.close();
+        self.secondary = None;
+        Some(self.port.clone())
     }
 }
 pub fn log(file: &mut Option<File>, data: &[u8], error: &mut Option<String>) {
@@ -57,6 +72,7 @@ impl KilnApp {
     pub(crate) fn poll_second(&mut self) {
         let b = &mut self.second;
         let Some(s) = b.session.clone() else { return };
+        let mut disconnected = None;
         for _ in 0..128 {
             match s.try_recv() {
                 None => break,
@@ -66,11 +82,16 @@ impl KilnApp {
                 }
                 Some(SerialEvent::Error(e)) => self.error = Some(format!("{}: {e}", b.port)),
                 Some(SerialEvent::Closed) => {
+                    self.status = format!("Second board on {} disconnected", b.port);
+                    disconnected = Some(b.port.clone());
                     b.session = None;
                     b.secondary = None;
                     break;
                 }
             }
+        }
+        if let Some(port) = disconnected {
+            self.toasts.push(TargetEvent::SecondBoardDisconnected(port));
         }
     }
     pub(crate) fn second_controls(&mut self, ui: &mut egui::Ui) {
@@ -78,6 +99,9 @@ impl KilnApp {
         let b = &mut self.second;
         if b.baud == 0 {
             b.baud = 115200;
+        }
+        if b.connected() {
+            b.expanded = true;
         }
         egui::Frame::new()
             .inner_margin(egui::Margin::symmetric(SPACE_SM as i8, SPACE_XS as i8))
@@ -88,43 +112,61 @@ impl KilnApp {
                         button(ui, &mut b.primary, "A", &mut self.error)
                     });
                     ui.separator();
-                    ui.label("Board B")
-                        .on_hover_text("Monitor a second serial port");
-                    if b.connected() {
-                        ui.label(format!("{} · {}", b.port, b.baud));
-                        if text_button(ui, "Disconnect", ButtonKind::Secondary, true).clicked() {
-                            b.session = None;
-                            b.secondary = None;
+                    if !b.connected() {
+                        let label = if b.expanded {
+                            "Hide second board"
                         } else {
-                            button(ui, &mut b.secondary, "B", &mut self.error);
+                            "Second board (optional)"
+                        };
+                        if text_button(ui, label, ButtonKind::Quiet, true)
+                            .on_hover_text(
+                                "Monitor a second physical board on a different COM port. Not used for uploads.",
+                            )
+                            .clicked()
+                        {
+                            b.expanded = !b.expanded;
                         }
-                    } else {
-                        combo("second-port")
-                            .width(88.0)
-                            .selected_text(if b.port.is_empty() { "Port" } else { &b.port })
-                            .show_ui(ui, |ui| {
-                                for p in &self.ports {
-                                    if !p.name.eq_ignore_ascii_case(&self.selected_port) {
-                                        ui.selectable_value(&mut b.port, p.name.clone(), &p.name);
-                                    }
-                                }
-                            });
-                        ui.add(
-                            egui::DragValue::new(&mut b.baud)
-                                .range(1..=4_000_000)
-                                .suffix(" baud"),
+                    }
+                    if b.expanded || b.connected() {
+                        ui.label("Second board").on_hover_text(
+                            "Optional independent monitor for a second physical board. Not used for uploads.",
                         );
-                        let ready = !self.busy
-                            && !b.port.eq_ignore_ascii_case(&self.selected_port)
-                            && self.ports.iter().any(|port| port.name == b.port);
-                        if text_button(ui, "Connect", ButtonKind::Secondary, ready).clicked() {
-                            match SerialSession::open(b.port.clone(), b.baud) {
-                                Ok(s) => {
-                                    b.session = Some(s);
-                                    b.monitor.clear();
-                                    b.input.clear();
+                        if b.connected() {
+                            ui.label(format!("{} · {}", b.port, b.baud));
+                            if text_button(ui, "Disconnect", ButtonKind::Secondary, true).clicked() {
+                                b.session = None;
+                                b.secondary = None;
+                            } else {
+                                button(ui, &mut b.secondary, "B", &mut self.error);
+                            }
+                        } else {
+                            combo("second-port")
+                                .width(88.0)
+                                .selected_text(if b.port.is_empty() { "Port" } else { &b.port })
+                                .show_ui(ui, |ui| {
+                                    for p in &self.ports {
+                                        if !p.name.eq_ignore_ascii_case(&self.selected_port) {
+                                            ui.selectable_value(&mut b.port, p.name.clone(), &p.name);
+                                        }
+                                    }
+                                });
+                            ui.add(
+                                egui::DragValue::new(&mut b.baud)
+                                    .range(1..=4_000_000)
+                                    .suffix(" baud"),
+                            );
+                            let ready = !self.busy
+                                && !b.port.eq_ignore_ascii_case(&self.selected_port)
+                                && self.ports.iter().any(|port| port.name == b.port);
+                            if text_button(ui, "Connect", ButtonKind::Secondary, ready).clicked() {
+                                match SerialSession::open(b.port.clone(), b.baud) {
+                                    Ok(s) => {
+                                        b.session = Some(s);
+                                        b.monitor.clear();
+                                        b.input.clear();
+                                    }
+                                    Err(e) => self.error = Some(e.to_string()),
                                 }
-                                Err(e) => self.error = Some(e.to_string()),
                             }
                         }
                     }
@@ -140,16 +182,16 @@ impl KilnApp {
                         ui.add(
                             egui::TextEdit::singleline(&mut b.input)
                                 .desired_width(120.)
-                                .hint_text("Board B"),
+                                .hint_text("Second board"),
                         );
-                        if ui.button("Send LF").clicked() {
+                        if text_button(ui, "Send LF", ButtonKind::Secondary, true).clicked() {
                             if let Err(e) = s.write(format!("{}\n", b.input).into_bytes()) {
                                 self.error = Some(e.to_string());
                             } else {
                                 b.input.clear();
                             }
                         }
-                        if ui.button("Clear").clicked() {
+                        if text_button(ui, "Clear", ButtonKind::Quiet, true).clicked() {
                             b.monitor.clear();
                         }
                     });
@@ -163,6 +205,11 @@ impl KilnApp {
         }
     }
 }
+#[test]
+fn second_monitor_is_opt_in() {
+    assert!(!Second::default().expanded);
+}
+
 #[test]
 fn records_split_binary_input() {
     let dir = tempfile::tempdir().unwrap();

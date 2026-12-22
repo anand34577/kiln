@@ -1,4 +1,8 @@
-use crate::{app::KilnApp, studio::heading};
+use crate::{
+    app::KilnApp,
+    components::{text_button, ButtonKind},
+    studio::heading,
+};
 use egui::Ui;
 use rumqttc::{AsyncClient, Event, Incoming, MqttOptions, QoS, Transport};
 
@@ -238,7 +242,7 @@ impl KilnApp {
                 n.link = Some(connect(options, cfg.topic.clone(), &self.handle));
                 n.messages.push_front("Connecting…".into());
             }
-        } else if ui.button("Disconnect").clicked() {
+        } else if text_button(ui, "Disconnect", ButtonKind::Secondary, true).clicked() {
             n.link = None;
             n.messages.push_front("Disconnected".into());
         }
@@ -253,12 +257,13 @@ impl KilnApp {
                     .hint_text("Payload")
                     .desired_width(180.),
             );
-            if ui
-                .add_enabled(
-                    n.link.is_some() && !n.publish.is_empty() && !n.publish.contains(['+', '#']),
-                    egui::Button::new("Publish"),
-                )
-                .clicked()
+            if text_button(
+                ui,
+                "Publish",
+                ButtonKind::Secondary,
+                n.link.is_some() && !n.publish.is_empty() && !n.publish.contains(['+', '#']),
+            )
+            .clicked()
             {
                 if let Some(link) = &n.link {
                     if let Err(e) = link.client.try_publish(
@@ -271,7 +276,7 @@ impl KilnApp {
                     }
                 }
             }
-            if ui.button("Clear").clicked() {
+            if text_button(ui, "Clear", ButtonKind::Quiet, true).clicked() {
                 n.messages.clear();
             }
         });
@@ -397,7 +402,7 @@ impl KilnApp {
         for name in s.cfg.keys.clone() {
             ui.horizontal(|ui| {
                 ui.monospace(&name);
-                if ui.small_button("Remove").clicked() {
+                if text_button(ui, "Remove", ButtonKind::Quiet, true).clicked() {
                     match key(&s.scope, &name).and_then(|k| match k.delete_credential() {
                         Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
                         Err(e) => Err(e.into()),

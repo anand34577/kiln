@@ -4,6 +4,12 @@ What changed in each release, written for the person using the program rather th
 who wrote it. The repository's [CHANGELOG.md](https://github.com/anand34577/kiln/blob/main/CHANGELOG.md)
 has the same list with more detail.
 
+## 0.8.0, December 2026
+
+**A more comfortable workbench.** Scale the whole interface or change the editor font with the keyboard, install clangd with one click, and choose an AI provider's model at runtime. Git history now has a connected timeline, and long operations show progress.
+
+**Devices reconnect without guesswork.** Port lists refresh automatically, remembered USB devices follow their identity across port changes, and connection notifications explain what happened. The optional second serial monitor is hidden until needed.
+
 ## 0.7.0, December 2026
 
 **Review files before deploying.** Preview MicroPython modules, check syntax and verify the transferred files. Inspect a saved firmware release before restoring a supported Arduino or PlatformIO board. Use Devices to identify a board and Serial lab to check its responses. Agents can request the same file plan and device checks.

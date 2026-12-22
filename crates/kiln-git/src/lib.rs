@@ -92,6 +92,9 @@ pub struct Commit {
     pub author: String,
     pub when: String,
     pub subject: String,
+    /// What points here, such as `HEAD -> main, origin/main`. Empty when only
+    /// the commit itself is here.
+    pub refs: String,
 }
 
 /// Which stored version of a file to read.
@@ -240,16 +243,24 @@ impl Repository {
 
     pub fn log(&self, limit: usize) -> Result<Vec<Commit>> {
         let limit = format!("--max-count={limit}");
-        let text = self.git(&["log", &limit, "--format=%h%x1f%an%x1f%ar%x1f%s"])?;
+        let text = self.git(&["log", &limit, "--format=%h%x1f%an%x1f%ar%x1f%s%x1f%d"])?;
         Ok(text
             .lines()
             .filter_map(|line| {
-                let mut parts = line.splitn(4, '\x1f').map(str::to_owned);
+                let mut parts = line.splitn(5, '\x1f').map(str::to_owned);
                 Some(Commit {
                     hash: parts.next()?,
                     author: parts.next()?,
                     when: parts.next()?,
                     subject: parts.next()?,
+                    // `%d` decorates as " (HEAD -> main)"; keep the inside.
+                    refs: parts
+                        .next()?
+                        .trim()
+                        .trim_start_matches('(')
+                        .trim_end_matches(')')
+                        .trim()
+                        .to_owned(),
                 })
             })
             .collect())

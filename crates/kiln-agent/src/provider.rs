@@ -117,11 +117,67 @@ impl ProviderClient {
         let key = tokio::task::spawn_blocking(move || lookup.api_key())
             .await
             .map_err(|error| AgentError::Config(error.to_string()))?;
+        Self::with_key(config, key).await
+    }
+
+    /// The same client, with the key given directly, such as one typed into a
+    /// form for a provider that is not saved yet.
+    pub async fn with_key(config: ProviderConfig, key: Option<String>) -> Result<Self> {
+        config.validate()?;
         let http = reqwest::Client::builder()
             .connect_timeout(std::time::Duration::from_secs(30))
             .read_timeout(SILENCE)
             .build()?;
         Ok(Self { config, key, http })
+    }
+
+    /// The model IDs a provider offers. OpenAI-compatible servers answer at
+    /// `{base}/models`; Anthropic at `{base}/v1/models`.
+    pub async fn models(&self) -> Result<Vec<String>> {
+        let base = self.config.base_url.trim_end_matches('/');
+        let call = match self.config.kind {
+            ProviderKind::OpenAiCompatible => {
+                let call = self.http.get(format!("{base}/models"));
+                match &self.key {
+                    Some(key) => call.bearer_auth(key),
+                    None => call,
+                }
+            }
+            ProviderKind::Anthropic => {
+                let call = self
+                    .http
+                    .get(format!("{base}/v1/models"))
+                    .header("anthropic-version", "2023-06-01");
+                match &self.key {
+                    Some(key) => call.header("x-api-key", key),
+                    None => call,
+                }
+            }
+        };
+        let response = call.send().await?;
+        let status = response.status();
+        if !status.is_success() {
+            let text = response.text().await?;
+            return Err(AgentError::Provider(format!(
+                "HTTP {status}: {}",
+                truncate(&self.redact(&text), 2_000)
+            )));
+        }
+        let body: Value = serde_json::from_str(&response.text().await?)?;
+        let mut ids: Vec<String> = body["data"]
+            .as_array()
+            .map(|list| {
+                list.iter()
+                    .filter_map(|entry| entry["id"].as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if ids.is_empty() {
+            return Err(AgentError::Provider("the provider listed no models".into()));
+        }
+        ids.sort();
+        ids.dedup();
+        Ok(ids)
     }
 
     /// Send a request and put its reply together, streamed or not.
@@ -597,5 +653,60 @@ mod tests {
     fn truncation_preserves_utf8_boundaries() {
         let truncated = truncate("🦀🦀🦀", 5);
         assert_eq!(truncated, "🦀…");
+    }
+
+    /// A GET has no body, so it is answered as soon as the headers arrive.
+    async fn get_server(body: &'static str) -> (String, tokio::task::JoinHandle<String>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        let served = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut seen = Vec::new();
+            while !seen.ends_with(b"\r\n\r\n") {
+                assert!(socket.read_buf(&mut seen).await.unwrap() > 0);
+            }
+            let head =
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\nconnection: close\r\n\r\n";
+            socket.write_all(head.as_bytes()).await.unwrap();
+            socket.write_all(body.as_bytes()).await.unwrap();
+            socket.shutdown().await.unwrap();
+            String::from_utf8(seen).unwrap()
+        });
+        (address, served)
+    }
+
+    #[tokio::test]
+    async fn the_model_list_arrives_sorted_and_deduplicated() {
+        let body = r#"{"data":[{"id":"zeta"},{"id":"alpha"},{"id":"alpha"},{"id":"beta"}]}"#;
+        let (address, served) = get_server(body).await;
+        let config = ProviderConfig {
+            base_url: address,
+            ..Default::default()
+        };
+        let models = ProviderClient::connect(config)
+            .await
+            .unwrap()
+            .models()
+            .await
+            .unwrap();
+        assert_eq!(models, ["alpha", "beta", "zeta"]);
+        let seen = served.await.unwrap();
+        assert!(seen.starts_with("GET /models"), "{seen}");
+    }
+
+    #[tokio::test]
+    async fn a_provider_that_lists_nothing_is_an_error() {
+        let (address, _served) = get_server(r#"{"data":[]}"#).await;
+        let config = ProviderConfig {
+            base_url: address,
+            ..Default::default()
+        };
+        assert!(ProviderClient::connect(config)
+            .await
+            .unwrap()
+            .models()
+            .await
+            .is_err());
     }
 }

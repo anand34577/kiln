@@ -137,13 +137,13 @@ pub(crate) struct Metrics {
 pub(crate) fn metrics(density: Density) -> Metrics {
     match density {
         Density::Comfortable => Metrics {
-            row: 28.0,
-            control: 30.0,
+            row: 30.0,
+            control: 34.0,
             gap: 8.0,
         },
         Density::Compact => Metrics {
-            row: 24.0,
-            control: 26.0,
+            row: 26.0,
+            control: 28.0,
             gap: 6.0,
         },
     }
@@ -463,7 +463,7 @@ pub(crate) fn apply_theme(context: &egui::Context, theme: Theme, density: Densit
 
     let mut style: Style = (*context.style_of(egui_theme)).clone();
     style.spacing.item_spacing = egui::vec2(metrics.gap, metrics.gap);
-    style.spacing.button_padding = egui::vec2(10.0, 4.0);
+    style.spacing.button_padding = egui::vec2(12.0, 5.0);
     style.spacing.menu_margin = egui::Margin::same(6);
     style.spacing.window_margin = egui::Margin::same(SPACE_MD as i8);
     style.spacing.indent = SPACE_LG;

@@ -75,7 +75,7 @@ impl KilnApp {
                 ui,
                 "Install Kiln with the starter kit, or select Arduino CLI in Preferences.",
             );
-            if ui.button("Preferences").clicked() {
+            if text_button(ui, "Preferences", ButtonKind::Secondary, true).clicked() {
                 self.open_settings();
             }
             return;
@@ -260,7 +260,7 @@ impl KilnApp {
                     ui,
                     "You can close this window while installation continues.",
                 );
-                if ui.button("Cancel installation").clicked() {
+                if text_button(ui, "Cancel installation", ButtonKind::Secondary, true).clicked() {
                     let _ = self.jobs.cancel(id);
                 }
             }
@@ -270,9 +270,13 @@ impl KilnApp {
             && state.query.trim().to_ascii_lowercase().starts_with("esp32")
             && !self.boards.iter().any(|b| b.id.starts_with("esp32:esp32:"))
             && !state.output.contains("esp32:esp32 ")
-            && ui
-                .add_enabled(idle, egui::Button::new("Install Espressif ESP32 support…"))
-                .clicked()
+            && text_button(
+                ui,
+                "Install Espressif ESP32 support…",
+                ButtonKind::Secondary,
+                idle,
+            )
+            .clicked()
         {
             state.pending = Some((Operation::Install, kiln_build::catalog::ESP_CORE.into()));
         }

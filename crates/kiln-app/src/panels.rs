@@ -395,7 +395,10 @@ impl Instruments {
                         &format!("{:.3} ms", 1000. * duty / self.frequency),
                     );
                 }
-                if ui.button("Copy analogWrite").clicked() {
+                if text_button(ui, "Copy analogWrite", ButtonKind::Quiet, true)
+                    .on_hover_text("Copy the call for this duty cycle")
+                    .clicked()
+                {
                     ui.ctx()
                         .copy_text(format!("analogWrite(LED_PIN, {});", self.pwm));
                 }
@@ -415,14 +418,20 @@ impl Instruments {
             });
             ui.collapsing("Number converter", |ui| {
                 ui.add(egui::DragValue::new(&mut self.integer));
-                for v in [
-                    format!("0x{:X}", self.integer),
-                    format!("0b{:b}", self.integer),
-                ] {
-                    if ui.button(&v).on_hover_text("Copy").clicked() {
-                        ui.ctx().copy_text(v);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = SPACE_XS;
+                    for v in [
+                        format!("0x{:X}", self.integer),
+                        format!("0b{:b}", self.integer),
+                    ] {
+                        if text_button(ui, &v, ButtonKind::Quiet, true)
+                            .on_hover_text("Copy")
+                            .clicked()
+                        {
+                            ui.ctx().copy_text(v);
+                        }
                     }
-                }
+                });
             });
             ui.collapsing("RC filter", |ui| {
                 number(ui, "Resistance", &mut self.ohms, "Ω", 1.);

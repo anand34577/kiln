@@ -98,8 +98,11 @@ pub(crate) fn measure(ui: &Ui, text: &str, font: FontId) -> Arc<Galley> {
 }
 
 pub(crate) fn icon_button(ui: &mut Ui, icon: Icon, selected: bool, tooltip: &str) -> Response {
-    icon_button_enabled(ui, icon, selected, true, tooltip)
+    icon_button_sized(ui, icon, selected, true, tooltip)
 }
+
+/// The size an icon button takes, tied to the control height of the density.
+const ICON_BUTTON: f32 = 30.0;
 
 pub(crate) fn icon_button_enabled(
     ui: &mut Ui,
@@ -108,8 +111,18 @@ pub(crate) fn icon_button_enabled(
     enabled: bool,
     tooltip: &str,
 ) -> Response {
+    icon_button_sized(ui, icon, selected, enabled, tooltip)
+}
+
+fn icon_button_sized(
+    ui: &mut Ui,
+    icon: Icon,
+    selected: bool,
+    enabled: bool,
+    tooltip: &str,
+) -> Response {
     let colors = app_palette(ui);
-    let (rect, response) = ui.allocate_exact_size(Vec2::splat(28.0), click_sense(enabled));
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(ICON_BUTTON), click_sense(enabled));
     ui.painter().rect_filled(
         rect,
         CornerRadius::same(RADIUS_SM),
@@ -308,6 +321,25 @@ pub(crate) fn segmented<T: Copy + PartialEq>(
     options: &[(T, &str)],
     current: &mut T,
 ) -> bool {
+    segments(ui, options, current, false)
+}
+
+/// The same segments, with the selected one in the accent colour, for choices
+/// that decide what a view shows, such as Memory's Flash and RAM.
+pub(crate) fn segmented_accent<T: Copy + PartialEq>(
+    ui: &mut Ui,
+    options: &[(T, &str)],
+    current: &mut T,
+) -> bool {
+    segments(ui, options, current, true)
+}
+
+fn segments<T: Copy + PartialEq>(
+    ui: &mut Ui,
+    options: &[(T, &str)],
+    current: &mut T,
+    accent: bool,
+) -> bool {
     let colors = app_palette(ui);
     let height = app_metrics(ui).control - 2.0;
     let galleys: Vec<_> = options
@@ -332,22 +364,25 @@ pub(crate) fn segmented<T: Copy + PartialEq>(
         let id = ui.scope_id().with(("segment", label, outer.left() as i32));
         let response = ui.interact(rect, id, Sense::click());
         let on = *current == *value;
-        if on {
-            ui.painter().rect_filled(
-                rect.shrink(2.0),
-                CornerRadius::same(RADIUS_XS),
-                colors.surface_active,
-            );
-        }
-        let color = if on || response.hovered() {
-            colors.text
+        let (fill, text) = if on {
+            if accent {
+                (colors.accent_soft, colors.accent)
+            } else {
+                (colors.surface_active, colors.text)
+            }
+        } else if response.hovered() {
+            (colors.surface_hover, colors.text)
         } else {
-            colors.muted
+            (Color32::TRANSPARENT, colors.muted)
         };
+        if fill != Color32::TRANSPARENT {
+            ui.painter()
+                .rect_filled(rect.shrink(2.0), CornerRadius::same(RADIUS_XS), fill);
+        }
         ui.painter().galley_with_override_text_color(
             rect.center() - galley.size() / 2.0,
             galley,
-            color,
+            text,
         );
         response
             .widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, on, *label));

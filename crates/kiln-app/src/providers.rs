@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use egui::{FontId, RichText, TextEdit, Ui};
-use kiln_agent::{keychain, AgentConfig, ProviderConfig, ProviderKind};
+use kiln_agent::{keychain, AgentConfig, ProviderClient, ProviderConfig, ProviderKind};
 
 use crate::{
     app::{AppMessage, KilnApp},
@@ -13,6 +13,10 @@ use crate::{
     panels::hint,
     theme::{semibold, SPACE_MD, SPACE_SM, SPACE_XS, TEXT_BODY, TEXT_META, TEXT_SMALL},
 };
+
+/// The scope key for a model list asked about the form, before it is a saved
+/// provider. `\0` cannot appear in a provider id.
+pub(crate) const FORM_SCOPE: &str = "\0form";
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) enum Preset {
@@ -44,6 +48,9 @@ pub(crate) struct Providers {
     sources: HashMap<String, KeySource>,
     working: bool,
     error: Option<String>,
+    /// Model IDs the address in the form offers, once they were loaded.
+    form_models: Vec<String>,
+    pub models_loading: bool,
 }
 
 pub(crate) struct KeysChecked {
@@ -229,9 +236,62 @@ impl KilnApp {
         }
     }
 
+    /// Ask the address in the form which models it offers, with the key typed
+    /// so far. Nothing is saved; the picker that answers fills the Model field.
+    fn fetch_form_models(&mut self) {
+        let address = self
+            .providers
+            .address
+            .trim()
+            .trim_end_matches('/')
+            .to_owned();
+        let kind = match self.providers.preset {
+            Preset::Claude => ProviderKind::Anthropic,
+            _ => ProviderKind::OpenAiCompatible,
+        };
+        let key = self.providers.key.trim().to_owned();
+        let config = ProviderConfig {
+            id: FORM_SCOPE.into(),
+            kind,
+            base_url: address,
+            // Only there to pass validation; listing does not use a model.
+            model: "list-models".into(),
+            context_window: 1,
+            ..Default::default()
+        };
+        if !config.is_private() && !key.is_empty() {
+            self.providers.error = Some(
+                "This address uses plain http, so the key would cross the network unprotected. Use https."
+                    .into(),
+            );
+            return;
+        }
+        self.providers.models_loading = true;
+        self.providers.error = None;
+        let sender = self.message_tx.clone();
+        self.handle.spawn(async move {
+            let key = (!key.is_empty()).then_some(key);
+            let found = match ProviderClient::with_key(config, key).await {
+                Ok(client) => client.models().await,
+                Err(error) => Err(error),
+            }
+            .map_err(|error: kiln_agent::AgentError| error.to_string());
+            let _ = sender.send(AppMessage::Models(FORM_SCOPE.into(), found));
+        });
+    }
+
+    pub(crate) fn form_models_found(&mut self, found: Result<Vec<String>, String>) {
+        self.providers.models_loading = false;
+        match found {
+            Ok(models) => self.providers.form_models = models,
+            Err(error) => self.providers.error = Some(error),
+        }
+    }
+
     pub(crate) fn show_providers_dialog(&mut self, ui: &mut Ui) {
         let mut done = false;
         let mut add = false;
+        let mut load = false;
         let mut job = None;
         let closed = dialog(
             ui,
@@ -333,7 +393,43 @@ impl KilnApp {
                     field(ui, &mut form.address, "https://…/v1", f32::INFINITY);
                 });
                 labelled(ui, "Model", |ui| {
-                    field(ui, &mut form.model, "Model ID", f32::INFINITY);
+                    ui.spacing_mut().item_spacing.x = SPACE_XS;
+                    let width = ui.available_width() - 108.0;
+                    field(ui, &mut form.model, "Model ID", width.max(80.0));
+                    let address_ready = form.address.len() > "https://".len();
+                    if text_button(
+                        ui,
+                        "Load models",
+                        ButtonKind::Quiet,
+                        !form.models_loading && address_ready,
+                    )
+                    .on_hover_text("Ask this address which models it offers, then pick one")
+                    .clicked()
+                    {
+                        load = true;
+                    }
+                    if form.models_loading {
+                        ui.add(egui::Spinner::new().size(12.0).color(colors.muted));
+                    }
+                    if !form.form_models.is_empty() {
+                        let mut chosen = form.model.trim().to_owned();
+                        let current = if chosen.is_empty() {
+                            "Pick a model".to_owned()
+                        } else {
+                            chosen.clone()
+                        };
+                        crate::components::combo("form-models")
+                            .selected_text(current)
+                            .width(ui.available_width())
+                            .show_ui(ui, |ui| {
+                                for model in &form.form_models {
+                                    if ui.selectable_label(*model == chosen, model).clicked() {
+                                        chosen = model.clone();
+                                    }
+                                }
+                            });
+                        form.model = chosen;
+                    }
                 });
                 labelled(ui, "API key", |ui| {
                     let example = match form.preset {
@@ -371,6 +467,9 @@ impl KilnApp {
         if job.is_some() {
             self.providers.error = None;
             self.check_keys(job);
+        }
+        if load {
+            self.fetch_form_models();
         }
         if add {
             self.add_provider();

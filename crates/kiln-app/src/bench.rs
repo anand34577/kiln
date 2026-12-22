@@ -1,5 +1,5 @@
 use crate::app::KilnApp;
-use crate::components::combo;
+use crate::components::{combo, text_button, ButtonKind};
 use crate::theme::{SPACE_MD, SPACE_SM, SPACE_XS};
 use crate::views::caption;
 use kiln_build::{run_streaming, CommandSpec};
@@ -277,7 +277,7 @@ impl KilnApp {
             BoardOptions::Failed(error) => {
                 ui.label("Could not read board options.")
                     .on_hover_text(error.as_str());
-                if ui.button("Retry").clicked() {
+                if text_button(ui, "Retry", ButtonKind::Secondary, true).clicked() {
                     self.load_board_options(board, ui.ctx().clone());
                 }
             }
@@ -342,7 +342,10 @@ impl KilnApp {
             !self.busy && !self.agent_busy && !self.packages.running && !id.is_empty(),
             |ui| {
                 caption(ui, "Board options");
-                if id.split(':').count() > 3 && ui.button("Restore board defaults").clicked() {
+                if id.split(':').count() > 3
+                    && text_button(ui, "Restore board defaults", ButtonKind::Secondary, true)
+                        .clicked()
+                {
                     self.select_target(base(&id));
                     return;
                 }
@@ -359,13 +362,15 @@ impl KilnApp {
                 ui.add_space(SPACE_SM);
                 if let Some(locked) = kiln_build::arduino::locked_board(p.root()) {
                     ui.weak(format!("Pinned · {locked}"));
-                    if locked != id && ui.button("Restore pinned target").clicked() {
+                    if locked != id
+                        && text_button(ui, "Restore pinned target", ButtonKind::Secondary, true)
+                            .clicked()
+                    {
                         self.select_target(locked);
                     }
                 } else if p.root().join("sketch.yaml").exists() {
                     ui.weak("Existing sketch.yaml · manage profiles in file");
-                } else if ui
-                    .button("Build & pin versions")
+                } else if text_button(ui, "Build & pin versions", ButtonKind::Secondary, true)
                     .on_hover_text(
                         "Compile and create sketch.yaml with the board core and resolved libraries",
                     )
@@ -386,7 +391,7 @@ impl KilnApp {
         if let Some((_, id, _)) = &self.bench.pending {
             ui.horizontal(|ui| {
                 ui.spinner();
-                if ui.button("Cancel").clicked() {
+                if text_button(ui, "Cancel", ButtonKind::Secondary, true).clicked() {
                     let _ = self.jobs.cancel(*id);
                 }
             });
@@ -470,29 +475,52 @@ impl KilnApp {
         });
     }
     pub(crate) fn tests_panel(&mut self, ui: &mut egui::Ui) {
-        ui.spacing_mut().item_spacing.y = 5.;
+        egui::Frame::new()
+            .inner_margin(egui::Margin::symmetric(SPACE_MD as i8, SPACE_SM as i8))
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = SPACE_SM;
+                self.tests_panel_body(ui);
+            });
+    }
+
+    fn tests_panel_body(&mut self, ui: &mut egui::Ui) {
+        use crate::components::{text_button, ButtonKind};
+        use crate::panels::hint;
         let Some(p) = self.project.clone() else {
-            ui.label("Open a project to test it.");
+            hint(ui, "Open a project to test it.");
             return;
         };
         if p.kind() == ProjectKind::MicroPython {
-            ui.label("Verify checks selected Python modules with host Python. Use Serial lab to check output on a MicroPython board.");
-            if ui.button("Check syntax").clicked() {
+            hint(
+                ui,
+                "Verify checks selected Python modules with host Python. Use Serial lab to check output on a MicroPython board.",
+            );
+            ui.add_space(SPACE_XS);
+            if text_button(ui, "Check syntax", ButtonKind::Secondary, true).clicked() {
                 self.run_build(false);
             }
             return;
         }
         if p.kind() == ProjectKind::Arduino {
             if kiln_build::catalog::is_esp32(&self.selected_board) {
-                ui.label("ESP32 · Verify compiles without hardware. Use Serial with a connected board or Debug server with a compatible probe. The built-in simulator runs AVR only.");
-                if ui.button("Verify sketch").clicked() {
+                hint(
+                    ui,
+                    "ESP32 · Verify compiles without hardware. Use Serial with a connected board or Debug server with a compatible probe. The built-in simulator runs AVR only.",
+                );
+                ui.add_space(SPACE_XS);
+                if text_button(ui, "Verify sketch", ButtonKind::Secondary, true).clicked() {
                     self.run_build(false);
                 }
                 return;
             }
-            ui.label("Arduino · Verify any installed target. Simulate ATmega328P and ATmega2560 sketches without a board.");
+            hint(
+                ui,
+                "Arduino · Verify any installed target. Simulate ATmega328P and ATmega2560 sketches without a board.",
+            );
+            ui.add_space(SPACE_SM);
             ui.horizontal_wrapped(|ui| {
-                if ui.button("Verify sketch").clicked() {
+                ui.spacing_mut().item_spacing = egui::vec2(SPACE_SM, SPACE_SM);
+                if text_button(ui, "Verify sketch", ButtonKind::Secondary, true).clicked() {
                     self.run_build(false);
                 }
                 ui.add(
@@ -505,12 +533,13 @@ impl KilnApp {
                         .desired_width(180.)
                         .hint_text("Expected serial text (optional)"),
                 );
-                if ui
-                    .add_enabled(
-                        !self.busy && !self.agent_busy && !self.packages.running,
-                        egui::Button::new("Build & simulate"),
-                    )
-                    .clicked()
+                if text_button(
+                    ui,
+                    "Build & simulate",
+                    ButtonKind::Primary,
+                    !self.busy && !self.agent_busy && !self.packages.running,
+                )
+                .clicked()
                 {
                     self.start_build(false, false);
                     if self.active_build.is_some() {
@@ -520,13 +549,23 @@ impl KilnApp {
                 }
                 self.stop_tool(ui);
             });
+            ui.add_space(SPACE_XS);
+            if self.busy {
+                ui.horizontal(|ui| {
+                    ui.add(egui::Spinner::new().size(13.0));
+                    hint(ui, &self.status.clone());
+                });
+            }
             egui::ScrollArea::both().show(ui, |ui| {
                 ui.monospace(&self.bench.output);
             });
             return;
         }
         if !self.settings.platformio_allow_package_installs {
-            ui.label("Enable PlatformIO package installs in Settings to run tests.");
+            hint(
+                ui,
+                "Enable PlatformIO package installs in Settings to run tests.",
+            );
             return;
         }
         let env = self.selected_environment.clone();
@@ -543,12 +582,13 @@ impl KilnApp {
                 ("Simulate AVR", Some("--without-uploading")),
                 ("Run tests", None),
             ] {
-                if ui
-                    .add_enabled(
-                        !self.busy && !self.agent_busy && !self.packages.running && !env.is_empty(),
-                        egui::Button::new(label),
-                    )
-                    .clicked()
+                if text_button(
+                    ui,
+                    label,
+                    ButtonKind::Secondary,
+                    !self.busy && !self.agent_busy && !self.packages.running && !env.is_empty(),
+                )
+                .clicked()
                 {
                     let mut cmd = CommandSpec::new(&self.settings.platformio)
                         .cwd(p.root())
@@ -560,7 +600,7 @@ impl KilnApp {
                         }
                     } else if !self.studio.matches_port(&self.ports, &self.selected_port) {
                         self.error = Some(
-                            "The remembered device is offline. Choose its port before testing."
+                            "The selected port is offline or the remembered device is ambiguous. Choose a connected port before testing."
                                 .into(),
                         );
                         return;

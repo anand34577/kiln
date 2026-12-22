@@ -1,6 +1,7 @@
 //! Desktop actions for reviewed hardware calls. Keep all device I/O off the UI thread.
 use crate::{
     app::{AppMessage, KilnApp},
+    components::{text_button, ButtonKind},
     studio::heading,
 };
 use egui::Ui;
@@ -321,7 +322,7 @@ impl KilnApp {
         for (i, text) in self.studio.cfg.checks.iter().enumerate() {
             ui.horizontal_wrapped(|ui| {
                 ui.monospace(format!("{}  {}", i + 1, text));
-                if ui.small_button("Remove").clicked() {
+                if text_button(ui, "Remove", ButtonKind::Quiet, true).clicked() {
                     remove = Some(i);
                 }
             });
@@ -355,11 +356,11 @@ impl KilnApp {
         let mut forget = None;
         for (i, text) in self.studio.cfg.commands.clone().into_iter().enumerate() {
             ui.horizontal_wrapped(|ui| {
-                if ui.small_button("Load in Serial").clicked() {
+                if text_button(ui, "Load in Serial", ButtonKind::Quiet, true).clicked() {
                     self.serial_input = text.clone();
                     self.open_dock(crate::app::ConsoleTab::Serial);
                 }
-                if ui.small_button("Forget").clicked() {
+                if text_button(ui, "Forget", ButtonKind::Quiet, true).clicked() {
                     forget = Some(i);
                 }
                 ui.monospace(text);
@@ -497,7 +498,7 @@ impl KilnApp {
                         ui.ctx().copy_text(plan.to_string());
                         self.status = "Deployment plan copied".into();
                     }
-                    if ui.small_button("Cancel review").clicked() {
+                    if text_button(ui, "Cancel review", ButtonKind::Quiet, true).clicked() {
                         self.studio.ops.python_plan = None;
                     }
                 });

@@ -27,8 +27,8 @@ use kiln_mcp::{Check, Health, ToolRegistry};
 use crate::{
     app::{Activity, AppMessage, KilnApp},
     components::{
-        app_palette, empty_state, field, icon_button, led, list_row, segmented, text_at,
-        text_button, virtual_rows, ButtonKind,
+        app_palette, empty_state, field, icon_button, led, list_row, segmented, segmented_accent,
+        text_at, text_button, virtual_rows, ButtonKind,
     },
     dialogs::dialog,
     icons::{self, Icon},
@@ -1832,7 +1832,7 @@ fn memory_view(
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = SPACE_MD;
-                segmented(ui, &[(false, "Flash"), (true, "RAM")], ram);
+                segmented_accent(ui, &[(false, "Flash"), (true, "RAM")], ram);
                 let used = match limit {
                     Some(limit) if limit > 0 => format!(
                         "{} of {} bytes, {}%",

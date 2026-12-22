@@ -114,6 +114,8 @@ pub struct Settings {
     pub theme: Theme,
     pub editor_theme: Option<Theme>,
     pub density: Density,
+    /// Interface zoom, 1.0 being the natural size for this screen.
+    pub ui_scale: f32,
     pub editor_font_size: f32,
     /// Shell used by the integrated terminal. Empty means "pick the platform
     /// default", which is PowerShell on Windows and `$SHELL` on Unix.
@@ -126,6 +128,9 @@ pub struct Settings {
     pub structure_open: bool,
     pub assistant_open: bool,
     pub ai_provider: String,
+    /// The model chosen for a provider, by provider id. Empty means the
+    /// provider's own default from agents.toml.
+    pub ai_models: BTreeMap<String, String>,
     pub console_open: bool,
     /// Restored window size in points, and whether it was maximised.
     pub window_size: Option<[f32; 2]>,
@@ -158,6 +163,7 @@ impl Default for Settings {
             theme: Theme::Dark,
             editor_theme: None,
             density: Density::Comfortable,
+            ui_scale: 1.0,
             editor_font_size: 14.0,
             terminal_shell: String::new(),
             build_jobs: 0,
@@ -168,6 +174,7 @@ impl Default for Settings {
             structure_open: true,
             assistant_open: false,
             ai_provider: String::new(),
+            ai_models: BTreeMap::new(),
             console_open: false,
             window_size: None,
             window_maximized: false,

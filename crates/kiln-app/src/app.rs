@@ -19,6 +19,7 @@ use tokio::{
 };
 
 use crate::debugger::Step;
+use crate::toast::TargetEvent;
 use crate::{
     icons::Icon,
     theme::{
@@ -26,6 +27,8 @@ use crate::{
         RAIL_WIDTH, SIDEBAR_WIDTH, SPACE_MD, STATUS_HEIGHT, TITLEBAR_HEIGHT,
     },
 };
+
+const PORT_SCAN_INTERVAL: Duration = Duration::from_secs(1);
 
 pub(crate) enum AppMessage {
     Operation(
@@ -46,12 +49,15 @@ pub(crate) enum AppMessage {
     AgentStep(u64, Progress),
     Agent(u64, Box<Result<AgentRun, String>>),
     Keys(crate::providers::KeysChecked),
+    /// The model IDs a provider offers, by provider id.
+    Models(String, Result<Vec<String>, String>),
     Git(u64, crate::source_control::GitNews),
     Debug(u64, crate::debugger::DebugNews),
     Language(u64, crate::language::LanguageNews),
     Plugin(crate::plugins::Answer),
     PluginCatalog(crate::plugins::CatalogEvent),
     Updates(crate::updates::Updates),
+    Clangd(crate::clangd_setup::State),
     Examples(Result<Vec<kiln_build::Example>, String>),
     Insight(u64, crate::insight::Found),
 }
@@ -151,6 +157,7 @@ pub struct KilnApp {
     file_request: u64,
     board_request: u64,
     ports_loading: bool,
+    next_port_scan: Instant,
     pub(crate) files_loading: bool,
     pub(crate) handle: Handle,
     pub(crate) settings: Settings,
@@ -175,6 +182,9 @@ pub struct KilnApp {
     pub(crate) console_tab: ConsoleTab,
     pub(crate) assistant_open: bool,
     pub(crate) compact_layout: bool,
+    /// Set while the window is too narrow for the sidebar and the assistant
+    /// side by side, so a panel asked for can give the other way.
+    panels_crowded: bool,
     pub(crate) command_palette_open: bool,
     pub(crate) command_query: String,
     pub(crate) quick_open: bool,
@@ -190,6 +200,7 @@ pub struct KilnApp {
     pub(crate) highlight: crate::syntax::Cache,
     pub(crate) find: crate::editor::Find,
     pub(crate) status: String,
+    pub(crate) toasts: crate::toast::Toasts,
     pub(crate) error: Option<String>,
     pub(crate) busy: bool,
     pub(crate) build_output: String,
@@ -228,6 +239,8 @@ pub struct KilnApp {
     pub(crate) completion: crate::completion::Popup,
     pub(crate) agent_mode: AgentMode,
     pub(crate) agent_provider: String,
+    /// The model IDs providers list, fetched in the background.
+    pub(crate) models: crate::assistant::Models,
     pub(crate) agent_prompt: String,
     pub(crate) assistant: crate::assistant::Assistant,
     pub(crate) providers: crate::providers::Providers,
@@ -237,6 +250,7 @@ pub struct KilnApp {
     pub(crate) plugins: crate::plugins::Plugins,
     pub(crate) board_reference: crate::board_reference::BoardsReference,
     pub(crate) updates: crate::updates::Updates,
+    pub(crate) clangd: crate::clangd_setup::Clangd,
     pub(crate) sessions: crate::session::Sessions,
     pub(crate) examples: crate::examples::Examples,
     /// A long build ended and nobody was told yet.
@@ -338,6 +352,7 @@ impl KilnApp {
             second: Default::default(),
             history: vec![],
             ports_loading: false,
+            next_port_scan: Instant::now() + PORT_SCAN_INTERVAL,
             files_loading: false,
             settings,
             settings_store,
@@ -358,6 +373,7 @@ impl KilnApp {
             activity: Activity::Explorer,
             console_tab: ConsoleTab::Output,
             compact_layout: false,
+            panels_crowded: false,
             command_palette_open: false,
             command_query: String::new(),
             quick_open: false,
@@ -370,6 +386,7 @@ impl KilnApp {
             highlight: Default::default(),
             find: Default::default(),
             status: "Ready".into(),
+            toasts: Default::default(),
             error: None,
             busy: false,
             build_output: String::new(),
@@ -401,6 +418,7 @@ impl KilnApp {
             completion: Default::default(),
             agent_mode: AgentMode::Ask,
             agent_provider,
+            models: Default::default(),
             agent_prompt: String::new(),
             assistant: Default::default(),
             providers: Default::default(),
@@ -410,6 +428,7 @@ impl KilnApp {
             plugins: Default::default(),
             board_reference: Default::default(),
             updates: Default::default(),
+            clangd: Default::default(),
             sessions: Default::default(),
             examples: Default::default(),
             attention: false,
@@ -700,6 +719,7 @@ impl KilnApp {
     }
 
     pub(crate) fn refresh_ports(&mut self) {
+        self.next_port_scan = Instant::now() + PORT_SCAN_INTERVAL;
         if self.ports_loading {
             return;
         }
@@ -710,6 +730,19 @@ impl KilnApp {
                 available_ports().map_err(|e| e.to_string()),
             ));
         });
+    }
+
+    fn poll_ports(&mut self, context: &egui::Context) {
+        if self.project.is_none() {
+            return;
+        }
+        if Instant::now() >= self.next_port_scan {
+            self.refresh_ports();
+        }
+        let until_next = self
+            .next_port_scan
+            .saturating_duration_since(Instant::now());
+        context.request_repaint_after(until_next);
     }
 
     pub(crate) fn refresh_files(&mut self) {
@@ -889,13 +922,16 @@ impl KilnApp {
             self.review_python();
             return;
         }
-        if upload && !self.studio.matches_port(&self.ports, &self.selected_port) {
-            self.error =
-                Some("Remembered device is offline or ambiguous. Select a port again.".into());
-            return;
-        }
         if upload && self.selected_port.trim().is_empty() {
             self.error = Some("Choose the port your board is on before uploading.".into());
+            return;
+        }
+        if upload && !self.studio.matches_port(&self.ports, &self.selected_port) {
+            self.error = Some(
+                "The selected port is offline or the remembered device is ambiguous. Choose a connected port and try again."
+                    .into(),
+            );
+            self.refresh_ports();
             return;
         }
         if let Err(error) = self.save_changes() {
@@ -1008,7 +1044,9 @@ impl KilnApp {
     }
 
     pub(crate) fn select_port(&mut self, port: String) {
-        if self.selected_port == port && self.studio.matches_port(&self.ports, &port) {
+        if self.selected_port == port
+            && (port.is_empty() || self.studio.matches_port(&self.ports, &port))
+        {
             return;
         }
         if self.busy
@@ -1024,7 +1062,7 @@ impl KilnApp {
             return;
         }
         if self.second.owns(&port) {
-            self.error = Some("Disconnect board B before selecting its port.".into());
+            self.error = Some("Disconnect the second board before selecting its port.".into());
             return;
         }
         self.second.primary = None;
@@ -1070,6 +1108,12 @@ impl KilnApp {
             .is_some()
     }
 
+    pub(crate) fn selected_port_present(&self) -> bool {
+        self.ports
+            .iter()
+            .any(|port| port.name == self.selected_port)
+    }
+
     pub(crate) fn open_dock(&mut self, tab: ConsoleTab) {
         self.console_open = true;
         self.console_tab = tab;
@@ -1093,7 +1137,9 @@ impl KilnApp {
     pub(crate) fn show_activity(&mut self, activity: Activity) {
         self.activity = activity;
         self.sidebar_open = true;
-        if self.compact_layout {
+        // When both side panels do not fit next to the code, the panel that
+        // was asked for stays and the other gives way.
+        if self.compact_layout || (self.panels_crowded && self.assistant_open) {
             self.assistant_open = false;
         }
         self.persist_preferences();
@@ -1166,10 +1212,16 @@ impl KilnApp {
             self.second.primary = None;
             self.arbiter.service().close(&self.selected_port);
             self.status = format!("Closed {}", self.selected_port);
+            self.toasts
+                .push(TargetEvent::MonitorDisconnected(self.selected_port.clone()));
             return;
         }
         if !self.studio.matches_port(&self.ports, &self.selected_port) {
-            self.error = Some("Remembered device is offline. Select the current port.".into());
+            self.error = Some(
+                "The selected port is offline or the remembered device is ambiguous. Choose a connected port."
+                    .into(),
+            );
+            self.refresh_ports();
             return;
         }
         match self
@@ -1180,6 +1232,8 @@ impl KilnApp {
             Ok(_) => {
                 self.status = format!("Opened {} at {} baud", self.selected_port, self.baud_rate);
                 self.error = None;
+                self.toasts
+                    .push(TargetEvent::MonitorConnected(self.selected_port.clone()));
             }
             Err(error) => self.error = Some(format!("Could not open serial port: {error}")),
         }
@@ -1352,6 +1406,9 @@ impl KilnApp {
                     if resume_failed {
                         self.reconnect = Some(Instant::now());
                         self.status.push_str(" · Waiting for serial reconnect");
+                    }
+                    if upload {
+                        // Reset and bootloader launches can change or briefly remove the port.
                         self.refresh_ports();
                     }
                     self.finish_matrix_step(passed, stopped);
@@ -1384,12 +1441,49 @@ impl KilnApp {
                     self.ports_loading = false;
                     match result {
                         Ok(ports) => {
+                            if self
+                                .error
+                                .as_deref()
+                                .is_some_and(|error| error.starts_with("Port discovery failed."))
+                            {
+                                self.error = None;
+                            }
+                            let target_was_present =
+                                self.studio.target_present(&self.ports, &self.selected_port);
+                            let was_present = self.selected_port_present();
                             self.ports = ports;
+                            let selected_missing =
+                                !self.selected_port.is_empty() && !self.selected_port_present();
+                            if selected_missing && self.monitoring() {
+                                self.serial_disconnected();
+                            } else if selected_missing && was_present {
+                                self.status =
+                                    format!("Device unavailable on {}", self.selected_port);
+                            }
+                            if let Some(port) = self.second.disconnect_missing(&self.ports) {
+                                self.status = format!("Second board on {port} disconnected");
+                                self.toasts.push(TargetEvent::SecondBoardDisconnected(port));
+                            }
                             self.match_device();
+                            let target_now_present =
+                                self.studio.target_present(&self.ports, &self.selected_port);
+                            if self.reconnect.is_none() {
+                                if target_was_present && !target_now_present {
+                                    self.toasts.push(TargetEvent::DeviceDisconnected(
+                                        self.selected_port.clone(),
+                                    ));
+                                } else if !target_was_present && target_now_present {
+                                    self.status = format!("{} is back online", self.selected_port);
+                                    self.toasts.push(TargetEvent::DeviceConnected(
+                                        self.selected_port.clone(),
+                                    ));
+                                }
+                            }
                         }
                         Err(e) => {
-                            self.error =
-                                Some(format!("Port discovery failed. Refresh to retry. {e}"))
+                            self.error = Some(format!(
+                                "Port discovery failed. Kiln will retry automatically. {e}"
+                            ))
                         }
                     }
                 }
@@ -1426,16 +1520,27 @@ impl KilnApp {
                 AppMessage::AgentStep(id, event) => self.agent_step(id, event),
                 AppMessage::Agent(id, result) => self.agent_finished(id, *result),
                 AppMessage::Keys(checked) => self.keys_checked(checked),
+                AppMessage::Models(provider, models) => self.models_found(&provider, models),
                 AppMessage::Git(epoch, news) => self.git_news(epoch, news),
                 AppMessage::Debug(epoch, news) => self.debug_news(epoch, news),
                 AppMessage::Language(epoch, news) => self.language_news(epoch, news),
                 AppMessage::Plugin(answer) => self.plugin_answered(answer),
                 AppMessage::PluginCatalog(event) => self.plugin_catalog_event(event),
                 AppMessage::Updates(state) => self.updates_news(state),
+                AppMessage::Clangd(state) => self.clangd_news(state),
                 AppMessage::Examples(found) => self.examples_found(found),
                 AppMessage::Insight(epoch, found) => self.accept_insight(epoch, found),
             }
         }
+    }
+
+    fn serial_disconnected(&mut self) {
+        self.arbiter.service().close(&self.selected_port);
+        self.status = format!("{} disconnected", self.selected_port);
+        self.reconnect = Some(Instant::now());
+        self.serial_activity.clear();
+        self.toasts
+            .push(TargetEvent::DeviceDisconnected(self.selected_port.clone()));
     }
 
     fn poll_serial(&mut self) {
@@ -1460,10 +1565,7 @@ impl KilnApp {
                     self.error = Some(format!("Serial error: {error}"));
                 }
                 kiln_serial::service::SerialEvent::Closed => {
-                    self.arbiter.service().close(&self.selected_port);
-                    self.status = format!("{} disconnected", self.selected_port);
-                    self.reconnect = Some(Instant::now());
-                    self.serial_activity.clear();
+                    self.serial_disconnected();
                     break;
                 }
             }
@@ -1481,7 +1583,10 @@ impl KilnApp {
         if self.busy || self.agent_busy || !self.reconnect.as_ref().is_some_and(due) {
             return;
         }
-        if self.ports_loading || !self.studio.matches_port(&self.ports, &self.selected_port) {
+        if self.ports_loading {
+            return;
+        }
+        if !self.studio.matches_port(&self.ports, &self.selected_port) {
             self.refresh_ports();
             self.reconnect = Some(Instant::now());
             return;
@@ -1494,6 +1599,8 @@ impl KilnApp {
             self.reconnect = None;
             self.error = None;
             self.status = format!("Reconnected to {}", self.selected_port);
+            self.toasts
+                .push(TargetEvent::DeviceReconnected(self.selected_port.clone()));
         } else {
             self.reconnect = Some(Instant::now());
         }
@@ -1717,6 +1824,26 @@ impl KilnApp {
                 }
             }
         }
+        if !self.terminal_focused {
+            // Zoom the whole interface, the way other editors do.
+            let mut zoom = 0.0f32;
+            if pressed(Modifiers::COMMAND, Key::Equals) || pressed(Modifiers::COMMAND, Key::Plus) {
+                zoom = 0.05;
+            }
+            if pressed(Modifiers::COMMAND, Key::Minus) {
+                zoom = -0.05;
+            }
+            if pressed(Modifiers::COMMAND, Key::Num0) {
+                self.settings.ui_scale = 1.0;
+                self.status = "Interface scale 100%".into();
+                self.persist_preferences();
+            } else if zoom != 0.0 {
+                let scaled = (self.settings.ui_scale + zoom) * 100.0;
+                self.settings.ui_scale = (scaled.round() / 100.0).clamp(0.75, 1.5);
+                self.status = format!("Interface scale {:.0}%", self.settings.ui_scale * 100.0);
+                self.persist_preferences();
+            }
+        }
         if pressed(Modifiers::COMMAND, Key::Comma) {
             self.open_settings();
         }
@@ -1783,6 +1910,7 @@ impl eframe::App for KilnApp {
         self.handle_shortcuts(context);
         self.poll_setup();
         self.poll_messages();
+        self.poll_ports(context);
         let behind = context.input(|input| input.viewport().focused) == Some(false);
         if std::mem::take(&mut self.attention) && behind {
             // The taskbar or dock tells that a long build is done.
@@ -1803,6 +1931,11 @@ impl eframe::App for KilnApp {
             || self.files_loading
             || self.ports_loading
             || self.agent_busy
+            || self.examples.loading
+            || self.models.loading.is_some()
+            || self.providers.models_loading
+            || self.git.busy()
+            || self.clangd.state.busy()
             || self.second.connected()
             || self.monitoring()
             || self.setup.is_preparing()
@@ -1842,6 +1975,10 @@ impl eframe::App for KilnApp {
 impl KilnApp {
     pub(crate) fn render(&mut self, ui: &mut egui::Ui) {
         let colors = palette(self.settings.theme);
+        // The interface zoom, on top of the screen's own scale.
+        ui.ctx()
+            .set_zoom_factor(self.settings.ui_scale.clamp(0.75, 1.5));
+        self.toasts.show(ui.ctx(), &colors);
         if !self.modal_open() {
             // An old failure must not greet the next dialog.
             self.dialog_error = None;
@@ -1882,8 +2019,11 @@ impl KilnApp {
                 .frame(egui::Frame::new().fill(colors.background))
                 .show(ui, |ui| self.show_activity_rail(ui));
             let panel = egui::Frame::new().fill(colors.surface);
-            // Both side panels at once leave no room for code in a small window.
-            if self.sidebar_open && !(ui.available_width() < 990. && self.assistant_open) {
+            // Both side panels at once leave no room for code in a small
+            // window. Remember it, so a sidebar asked for closes the assistant
+            // instead of being hidden behind it.
+            self.panels_crowded = ui.available_width() < 990.;
+            if self.sidebar_open && !(self.panels_crowded && self.assistant_open) {
                 egui::Panel::left("activity-panel")
                     .default_size(SIDEBAR_WIDTH)
                     .min_size(200.0)
@@ -1997,7 +2137,21 @@ fn find_tools(settings: &Settings) -> Vec<(&'static str, PathBuf, Option<PathBuf
         ("PlatformIO", &settings.platformio),
         (LANGUAGE_SERVER, &settings.language_server),
     ]
-    .map(|(name, program)| (name, program.clone(), find_program(program)))
+    .map(|(name, program)| {
+        let found = find_program(program).or_else(|| {
+            // A bare name also hides in the folders tool managers install to,
+            // such as PlatformIO's own clangd.
+            (name == LANGUAGE_SERVER && program.components().count() <= 1)
+                .then(|| {
+                    program
+                        .file_stem()
+                        .and_then(|stem| stem.to_str())
+                        .and_then(kiln_core::tools::find)
+                })
+                .flatten()
+        });
+        (name, program.clone(), found)
+    })
     .into()
 }
 

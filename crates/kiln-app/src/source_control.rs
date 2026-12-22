@@ -94,6 +94,11 @@ impl SourceControl {
         self.stale = true;
     }
 
+    /// Whether a git command or a read is still under way.
+    pub fn busy(&self) -> bool {
+        self.reading || self.working
+    }
+
     fn ready(&self) -> Option<&Snapshot> {
         self.snapshot.as_ref()?.as_ref().ok()
     }
@@ -380,7 +385,7 @@ impl KilnApp {
             self.status = "Pulling…".into();
             self.run_git("Pulled".into(), Repository::pull);
         }
-        if self.git.working {
+        if self.git.working || self.git.reading {
             ui.add(egui::Spinner::new().size(12.0));
         }
     }
@@ -388,7 +393,19 @@ impl KilnApp {
     pub(crate) fn show_git_panel(&mut self, ui: &mut Ui) {
         let colors = palette(self.settings.theme);
         let snapshot = match &self.git.snapshot {
-            None => return note(ui, "Reading the repository…"),
+            None => {
+                let colors = palette(self.settings.theme);
+                ui.horizontal(|ui| {
+                    ui.add_space(SPACE_SM);
+                    ui.add(egui::Spinner::new().size(13.0).color(colors.muted));
+                    ui.label(
+                        RichText::new("Reading the repository…")
+                            .size(TEXT_SMALL)
+                            .color(colors.muted),
+                    );
+                });
+                return;
+            }
             Some(Err(error)) => {
                 let error = error.clone();
                 return note(ui, &error);
@@ -553,19 +570,50 @@ impl KilnApp {
                         if snapshot.log.is_empty() {
                             note(ui, "Make the first commit to start the history.");
                         }
-                        for commit in &snapshot.log {
+                        // The timeline runs through every commit, oldest last,
+                        // the way `git log --graph` draws the current branch.
+                        let rows = snapshot.log.len();
+                        for (number, commit) in snapshot.log.iter().enumerate() {
                             let (rect, response) = list_row(ui, 44.0, false, &commit.subject);
                             let x = rect.left() + 9.0;
-                            ui.painter().vline(
-                                x,
-                                rect.y_range(),
-                                Stroke::new(1.0, colors.border_strong),
-                            );
+                            let line = |top: f32, bottom: f32| {
+                                ui.painter().vline(
+                                    x,
+                                    top..=bottom,
+                                    Stroke::new(1.0, colors.border_strong),
+                                );
+                            };
+                            if number + 1 < rows {
+                                line(rect.top(), rect.bottom());
+                            } else {
+                                line(rect.top(), rect.center().y);
+                            }
                             ui.painter().circle_filled(
                                 pos2(x, rect.center().y - 8.0),
                                 3.0,
                                 colors.accent,
                             );
+                            // What points here, such as HEAD -> main, on the
+                            // right of the subject line.
+                            let refs_width = if commit.refs.is_empty() {
+                                0.0
+                            } else {
+                                let refs = ui.painter().layout_no_wrap(
+                                    commit.refs.replace("origin/", ""),
+                                    FontId::monospace(TEXT_META),
+                                    colors.accent,
+                                );
+                                let width = refs.size().x + 14.0;
+                                ui.painter().galley(
+                                    pos2(
+                                        rect.right() - 8.0 - refs.size().x,
+                                        rect.center().y - 8.0 - refs.size().y / 2.0,
+                                    ),
+                                    refs,
+                                    colors.accent,
+                                );
+                                width
+                            };
                             text_at(
                                 ui.painter(),
                                 pos2(rect.left() + 20.0, rect.center().y - 8.0),
@@ -573,7 +621,7 @@ impl KilnApp {
                                 &commit.subject,
                                 FontId::proportional(TEXT_SMALL),
                                 colors.text,
-                                rect.width() - 26.0,
+                                rect.width() - 26.0 - refs_width,
                             );
                             text_at(
                                 ui.painter(),

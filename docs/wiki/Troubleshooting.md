@@ -78,7 +78,7 @@ Work through these in order; each one is quick.
 | "No provider configured" | Open **Preferences → AI assistant** and add a hosted or local model provider. |
 | "Unauthorized" from a provider | The key is wrong or has no credit. The key is in the system keychain; remove it and add it again. |
 | The assistant wants to upload something | That is the approval working. It always asks before uploading, deleting or installing. |
-| Diagnostics do not appear while typing | `clangd` is not installed or not found. **Preferences > Tools** shows the path; without it Kiln still explains build errors after a build. |
+| Diagnostics do not appear while typing | `clangd` is not installed or not found. Use **Install clangd** on the start screen or in **Preferences > Tools**: Kiln downloads the official clangd binary, checks it against the published digest and sets it up. Kiln also finds PlatformIO's own clangd; without it Kiln still explains build errors after a build. |
 
 ## When nothing above fits
 

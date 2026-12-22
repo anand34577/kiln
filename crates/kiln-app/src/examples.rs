@@ -19,7 +19,7 @@ const ROW: f32 = 28.0;
 pub(crate) struct Examples {
     pub open: bool,
     query: String,
-    loading: bool,
+    pub loading: bool,
     found: Vec<Example>,
     error: Option<String>,
 }
@@ -97,7 +97,10 @@ impl KilnApp {
                 }
                 ui.add_space(SPACE_SM);
                 if app.examples.loading {
-                    hint(ui, "Asking the Arduino CLI…");
+                    ui.horizontal(|ui| {
+                        ui.add(egui::Spinner::new().size(13.0).color(colors.muted));
+                        hint(ui, "Asking the Arduino CLI…");
+                    });
                 }
                 let query = app.examples.query.to_lowercase();
                 let words: Vec<&str> = query.split_whitespace().collect();

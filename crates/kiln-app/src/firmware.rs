@@ -1,5 +1,6 @@
 use crate::{
     app::{ConsoleTab, KilnApp},
+    components::{text_button, ButtonKind},
     studio::heading,
     theme::palette,
 };
@@ -248,16 +249,20 @@ impl KilnApp {
         });
         for (name, p) in self.studio.cfg.profiles.clone() {
             ui.horizontal_wrapped(|ui| {
-                if ui
-                    .add_enabled(idle && !self.monitoring(), egui::Button::new("Apply"))
-                    .clicked()
+                if text_button(
+                    ui,
+                    "Apply",
+                    ButtonKind::Secondary,
+                    idle && !self.monitoring(),
+                )
+                .clicked()
                 {
                     self.studio.cfg.active = name.clone();
                     self.restore_profile();
                 }
                 ui.strong(&name);
                 ui.weak(format!("{} · {} baud", p.target, p.baud));
-                if ui.small_button("Remove").clicked() {
+                if text_button(ui, "Remove", ButtonKind::Quiet, true).clicked() {
                     self.studio.cfg.profiles.remove(&name);
                     if self.studio.cfg.active == name {
                         self.studio.cfg.active.clear();
@@ -283,7 +288,7 @@ impl KilnApp {
         self.budget_ui(ui);
         heading(ui,"Build matrix","Add each selected board or environment. Verify all builds in sequence without uploading.");
         ui.horizontal_wrapped(|ui| {
-            if ui.button("Add current").clicked() {
+            if text_button(ui, "Add current", ButtonKind::Secondary, true).clicked() {
                 if let Ok(t) = self.current_target() {
                     if !self.studio.cfg.matrix.contains(&t.id) {
                         self.studio.cfg.matrix.push(t.id);
@@ -309,7 +314,7 @@ impl KilnApp {
         });
         for target in self.studio.cfg.matrix.clone() {
             ui.horizontal_wrapped(|ui| {
-                if ui.small_button("Remove").clicked() {
+                if text_button(ui, "Remove", ButtonKind::Quiet, true).clicked() {
                     self.studio.cfg.matrix.retain(|x| x != &target);
                 }
                 ui.monospace(&target);
@@ -318,19 +323,22 @@ impl KilnApp {
                 }
             });
         }
-        if ui
-            .add_enabled(
-                idle && !self.studio.cfg.matrix.is_empty(),
-                egui::Button::new("Verify all"),
-            )
-            .clicked()
+        if text_button(
+            ui,
+            "Verify all",
+            ButtonKind::Secondary,
+            idle && !self.studio.cfg.matrix.is_empty(),
+        )
+        .clicked()
         {
             if let Ok(t) = self.current_target() {
                 self.start_matrix(t.id);
                 self.open_dock(ConsoleTab::Output);
             }
         }
-        if self.builds.restore.is_some() && ui.button("Stop matrix").clicked() {
+        if self.builds.restore.is_some()
+            && text_button(ui, "Stop matrix", ButtonKind::Secondary, true).clicked()
+        {
             self.builds.queue.clear();
             if let Some(id) = self.active_build {
                 let _ = self.jobs.cancel(id);
@@ -398,7 +406,7 @@ impl KilnApp {
                 "MicroPython deployment",
                 "Keep versioned copies of your Python files. Review and deploy them from Devices.",
             );
-            if ui.button("Review files").clicked() {
+            if text_button(ui, "Review files", ButtonKind::Secondary, true).clicked() {
                 self.review_python();
             }
             return;
@@ -408,7 +416,7 @@ impl KilnApp {
         heading(ui,"Firmware releases","Archive the last successful desktop build with its target, Git HEAD, sizes and SHA-256 checksums.");
         let image = &self.builds.image;
         if !image.approved || image.binaries.is_empty() {
-            if ui.button("Verify to create firmware").clicked() {
+            if text_button(ui, "Verify to create firmware", ButtonKind::Secondary, true).clicked() {
                 self.run_build(false);
             }
             return;
@@ -433,7 +441,10 @@ impl KilnApp {
         ui.horizontal_wrapped(|ui| {
             ui.label("Version");
             ui.add(egui::TextEdit::singleline(&mut self.studio.version).desired_width(100.));
-            if ui.button("Archive in project").on_hover_text("Save under .kiln and fill in the inspection path").clicked() {
+            if text_button(ui, "Archive in project", ButtonKind::Secondary, true)
+                .on_hover_text("Save under .kiln and fill in the inspection path")
+                .clicked()
+            {
                 if let Some(project) = &self.project {
                     self.studio.notice = match image.archive_in_project(project.root(), &self.studio.version) {
                         Ok(path) => {
@@ -444,7 +455,7 @@ impl KilnApp {
                     };
                 }
             }
-            if ui.button("Archive release…").clicked() {
+            if text_button(ui, "Archive release…", ButtonKind::Secondary, true).clicked() {
                 if let Some(p) = rfd::FileDialog::new().pick_folder() {
                     self.studio.notice = match image.archive(&p, &self.studio.version) {
                         Ok(dir) => format!("Archived in {}", dir.display()),

@@ -1,5 +1,8 @@
 use crate::app::KilnApp;
-use crate::theme::{palette, semibold, Palette, SPACE_SM, SPACE_XS, TEXT_META, TEXT_SMALL};
+use crate::components::{text_button, ButtonKind};
+use crate::theme::{
+    palette, semibold, Palette, SPACE_MD, SPACE_SM, SPACE_XS, TEXT_BODY, TEXT_META, TEXT_SMALL,
+};
 use egui::{pos2, vec2, FontId, Rect, RichText, ScrollArea, Sense, Shape, Stroke};
 use kiln_build::BuildResult;
 use serde::{Deserialize, Serialize};
@@ -169,40 +172,69 @@ impl KilnApp {
 
     pub(crate) fn history_panel(&self, ui: &mut egui::Ui) {
         let colors = palette(self.settings.theme);
-        ui.spacing_mut().item_spacing.y = 6.0;
-        ScrollArea::vertical().show(ui, |ui| {
-            if self.history.is_empty() {
-                ui.label(
-                    RichText::new("Verify a project to record what it costs in flash and RAM.")
-                        .size(TEXT_SMALL)
-                        .color(colors.muted),
-                );
-                return;
-            }
-            // Oldest at the left, so the line reads left to right in time.
-            let key = ui.make_persistent_id(("history-target",self.project.as_ref().map(|p|p.root())));
-            let targets: std::collections::BTreeSet<_> = self.history.iter().map(|r|r.target.as_str()).collect();
-            let mut target = ui.data(|d|d.get_temp::<String>(key))
-                .filter(|id|targets.contains(id.as_str()))
-                .unwrap_or_else(||self.history[0].target.clone());
-            ui.horizontal_wrapped(|ui|{
-                ui.strong("Build trends");
-                egui::ComboBox::from_id_salt(key)
-                    .selected_text(&target)
-                    .show_ui(ui, |ui|{
-                        for id in targets {
-                            ui.selectable_value(&mut target,id.to_owned(),id);
+        egui::Frame::new()
+            .inner_margin(egui::Margin::symmetric(SPACE_MD as i8, SPACE_SM as i8))
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 6.0;
+                ScrollArea::vertical().show(ui, |ui| {
+                    if self.history.is_empty() {
+                        ui.label(
+                            RichText::new("Verify a project to record what it costs in flash and RAM.")
+                                .size(TEXT_SMALL)
+                                .color(colors.muted),
+                        );
+                        return;
+                    }
+                    // Oldest at the left, so the line reads left to right in time.
+                    let key = ui
+                        .make_persistent_id(("history-target", self.project.as_ref().map(|p| p.root())));
+                    let targets: std::collections::BTreeSet<_> =
+                        self.history.iter().map(|r| r.target.as_str()).collect();
+                    let mut target = ui
+                        .data(|d| d.get_temp::<String>(key))
+                        .filter(|id| targets.contains(id.as_str()))
+                        .unwrap_or_else(|| self.history[0].target.clone());
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing.x = SPACE_SM;
+                        ui.label(
+                            RichText::new("Build trends")
+                                .font(semibold(TEXT_BODY))
+                                .color(colors.text),
+                        );
+                        egui::ComboBox::from_id_salt(key)
+                            .selected_text(&target)
+                            .show_ui(ui, |ui| {
+                                for id in targets {
+                                    ui.selectable_value(&mut target, id.to_owned(), id);
+                                }
+                            });
+                    });
+                    ui.data_mut(|d| d.insert_temp(key, target.clone()));
+                    let oldest_first: Vec<&Entry> = self
+                        .history
+                        .iter()
+                        .rev()
+                        .filter(|r| r.target == target)
+                        .collect();
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing.x = SPACE_SM;
+                        ui.label(
+                            RichText::new(format!(
+                                "{} recorded · oldest to newest",
+                                oldest_first.len()
+                            ))
+                            .size(TEXT_SMALL)
+                            .color(colors.text_secondary),
+                        );
+                        if text_button(ui, "Copy measurements", ButtonKind::Quiet, true)
+                            .on_hover_text(
+                                "Paste timestamps, flash, RAM and build times into a spreadsheet. Excludes paths and symbols.",
+                            )
+                            .clicked()
+                        {
+                            ui.ctx().copy_text(measurements(&oldest_first));
                         }
                     });
-            });
-            ui.data_mut(|d|d.insert_temp(key,target.clone()));
-            let oldest_first: Vec<&Entry> = self.history.iter().rev().filter(|r|r.target==target).collect();
-            ui.horizontal_wrapped(|ui|{
-                ui.weak(format!("{} recorded · oldest to newest",oldest_first.len()));
-                if ui.small_button("Copy measurements").on_hover_text("Paste timestamps, flash, RAM and build times into a spreadsheet. Excludes paths and symbols.").clicked(){
-                    ui.ctx().copy_text(measurements(&oldest_first));
-                }
-            });
             let flash: Vec<f64> = oldest_first
                 .iter()
                 .filter_map(|entry| entry.flash)
@@ -295,6 +327,7 @@ impl KilnApp {
                         });
                 });
             }
+        });
         });
     }
 }
