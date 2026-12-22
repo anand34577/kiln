@@ -20,7 +20,7 @@ function Test-KilnPayload([string] $Directory) {
     foreach ($file in @('starter/arduino-cli.exe','starter/manifest.json','starter/user/libraries/Servo/library.properties','docs/quick-start.md','examples/Blink/Blink.ino','examples/ESP32Info/ESP32Info.ino','examples/PlatformIOBlink/test/test_blink/test_main.cpp')) {
         if (-not (Test-Path -LiteralPath (Join-Path $Directory $file))) { throw "Missing $file" }
     }
-    if (Get-ChildItem -LiteralPath $Directory -Force -Recurse | Where-Object { $_.Name -in '.kiln','.pio','.git','.ferrite','kiln_secrets.h' }) { throw 'Unexpected local state in bundle' }
+    if (Get-ChildItem -LiteralPath $Directory -Force -Recurse | Where-Object { $_.Name -in '.kiln','.pio','.git','.ferrite','kiln_secrets.h','AGENT-HANDOFF.md','IMPLEMENTATION-LOG.md','HANDOFF.md' }) { throw 'Unexpected local state in bundle' }
     Write-Output "$actual payload verified in $Directory"
 }
 foreach ($line in Get-Content (Join-Path $dist 'SHA256SUMS-windows.txt')) {

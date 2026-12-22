@@ -39,6 +39,7 @@ pub type Header = tempfile::TempDir;
 #[derive(Default)]
 pub struct Image {
     pub target: String,
+    recipe: Option<kiln_build::platformio::RecoveryRecipe>,
     pub binaries: BTreeMap<String, Arc<Vec<u8>>>,
     profile: String,
     size: SizeReport,
@@ -102,6 +103,7 @@ impl Image {
             .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
             .unwrap_or_else(|| "unversioned".into());
         Self {
+            recipe: kiln_build::platformio::RecoveryRecipe::read(root, &target).ok(),
             target,
             profile,
             binaries,
@@ -111,6 +113,15 @@ impl Image {
             approved: true,
         }
     }
+    fn archive_in_project(&self, root: &Path, version: &str) -> anyhow::Result<String> {
+        let _guard = kiln_build::backend::project_lock(root)?;
+        let dir = self.archive(&root.join(".kiln"), version)?;
+        Ok(dir
+            .strip_prefix(root)?
+            .to_string_lossy()
+            .replace(std::path::MAIN_SEPARATOR, "/"))
+    }
+
     fn archive(&self, parent: &Path, version: &str) -> anyhow::Result<PathBuf> {
         let v = semver::Version::parse(version)?;
         anyhow::ensure!(!self.binaries.is_empty(), "Verify first");
@@ -121,7 +132,7 @@ impl Image {
             fs::write(dir.join(name), bytes.as_slice())?;
             hashes.insert(name, digest(bytes));
         }
-        let manifest = serde_json::json!({"version":v,"git_head":self.revision,"target":self.target,"profile":self.profile,"built_utc":self.created,"size":self.size,"sha256":hashes});
+        let manifest = serde_json::json!({"version":v,"platformio":self.recipe,"git_head":self.revision,"target":self.target,"profile":self.profile,"built_utc":self.created,"size":self.size,"sha256":hashes});
         fs::write(
             dir.join("manifest.json"),
             serde_json::to_vec_pretty(&manifest)?,
@@ -377,6 +388,23 @@ impl KilnApp {
         }
     }
     pub fn releases_ui(&mut self, ui: &mut Ui) {
+        if self
+            .project
+            .as_ref()
+            .is_some_and(|p| p.kind() == kiln_project::ProjectKind::MicroPython)
+        {
+            heading(
+                ui,
+                "MicroPython deployment",
+                "Keep versioned copies of your Python files. Review and deploy them from Devices.",
+            );
+            if ui.button("Review files").clicked() {
+                self.review_python();
+            }
+            return;
+        }
+        self.recovery_ui(ui);
+        ui.separator();
         heading(ui,"Firmware releases","Archive the last successful desktop build with its target, Git HEAD, sizes and SHA-256 checksums.");
         let image = &self.builds.image;
         if !image.approved || image.binaries.is_empty() {
@@ -392,9 +420,30 @@ impl KilnApp {
         for (n, data) in &image.binaries {
             ui.label(format!("{n}    {} bytes", data.len()));
         }
+        if self
+            .project
+            .as_ref()
+            .is_some_and(|p| p.kind() == kiln_project::ProjectKind::PlatformIo)
+            && image.recipe.is_none()
+        {
+            ui.label(
+                "Archive only. This PlatformIO configuration has no supported restore recipe.",
+            );
+        }
         ui.horizontal_wrapped(|ui| {
             ui.label("Version");
             ui.add(egui::TextEdit::singleline(&mut self.studio.version).desired_width(100.));
+            if ui.button("Archive in project").on_hover_text("Save under .kiln and fill in the inspection path").clicked() {
+                if let Some(project) = &self.project {
+                    self.studio.notice = match image.archive_in_project(project.root(), &self.studio.version) {
+                        Ok(path) => {
+                            self.studio.ops.release.clone_from(&path);
+                            format!("Saved {path}. Keep a separate backup and inspect before restoring.")
+                        }
+                        Err(error) => error.to_string(),
+                    };
+                }
+            }
             if ui.button("Archive release…").clicked() {
                 if let Some(p) = rfd::FileDialog::new().pick_folder() {
                     self.studio.notice = match image.archive(&p, &self.studio.version) {
@@ -416,6 +465,18 @@ fn release_is_immutable() {
     let d = i.archive(tmp.path(), "1.0.0").unwrap();
     assert_eq!(fs::read(d.join("a.bin")).unwrap(), [1, 2, 3]);
     assert!(i.archive(tmp.path(), "1.0.0").is_err());
+    let project = kiln_project::Project::create_arduino(tmp.path(), "Local").unwrap();
+    let relative = i.archive_in_project(project.root(), "1.2.3").unwrap();
+    assert_eq!(relative, ".kiln/firmware-1.2.3");
+    assert!(project
+        .resolve(format!("{relative}/manifest.json"))
+        .unwrap()
+        .is_file());
+    assert!(!project
+        .files()
+        .unwrap()
+        .iter()
+        .any(|path| path.ends_with("a.bin")));
     assert!(exceeds(Some(101), 100));
     assert!(!exceeds(Some(100), 100));
 }

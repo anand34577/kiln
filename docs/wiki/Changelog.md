@@ -4,6 +4,10 @@ What changed in each release, written for the person using the program rather th
 who wrote it. The repository's [CHANGELOG.md](https://github.com/anand34577/kiln/blob/main/CHANGELOG.md)
 has the same list with more detail.
 
+## 0.7.0, December 2026
+
+**Review files before deploying.** Preview MicroPython modules, check syntax and verify the transferred files. Inspect a saved firmware release before restoring a supported Arduino or PlatformIO board. Use Devices to identify a board and Serial lab to check its responses. Agents can request the same file plan and device checks.
+
 ## 0.6.0, December 2026
 
 **Exact board references and community plugins.** Choose the physical Uno R3, classic Nano or

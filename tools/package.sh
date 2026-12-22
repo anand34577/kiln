@@ -30,7 +30,7 @@ stage="$work/$name"
 mkdir -p "$stage"
 cp target/release/kiln README.md LICENSE assets/fonts/*-OFL.txt "$stage/"
 test -s "$kit/manifest.json" || { echo "Run python3 tools/starter.py with the matching option"; exit 1; }
-cp -R docs "$stage/"
+python3 tools/package_docs.py "$stage"
 cp -R "$kit" "$stage/starter"
 for file in examples/README.md examples/Blink/Blink.ino examples/ESP32Info/ESP32Info.ino examples/PlatformIOBlink/platformio.ini examples/PlatformIOBlink/src/main.cpp examples/PlatformIOBlink/include/blink.h examples/PlatformIOBlink/test/test_blink/test_main.cpp examples/plugins/tidy/plugin.toml examples/plugins/tidy/plugin.wat examples/plugins/tidy/plugin.wasm; do
   mkdir -p "$stage/$(dirname "$file")"

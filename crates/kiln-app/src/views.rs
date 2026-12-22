@@ -581,6 +581,11 @@ impl KilnApp {
     }
 
     fn board_details(&mut self, ui: &mut Ui, arduino: bool) {
+        if self.project.as_ref().map(Project::kind) == Some(ProjectKind::MicroPython) {
+            ui.label("MicroPython · main.py");
+            ui.label("Verify checks Python syntax. Upload opens a review of the files to replace on a board already running MicroPython. Reset to start it.");
+            return;
+        }
         if crate::components::text_button(
             ui,
             "Board reference…",

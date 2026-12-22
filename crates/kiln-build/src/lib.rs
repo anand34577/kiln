@@ -6,6 +6,7 @@ pub mod catalog;
 pub mod database;
 pub mod diagnostics;
 pub mod error;
+pub mod micropython;
 pub mod packages;
 pub mod platformio;
 pub mod process;

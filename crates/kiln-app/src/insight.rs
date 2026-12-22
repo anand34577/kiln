@@ -52,7 +52,7 @@ pub(crate) struct Insight {
     sources: Arc<Vec<SourceFile>>,
     pub symbols: Vec<Symbol>,
     board: Option<&'static Board>,
-    pins: PinReport,
+    pub(crate) pins: PinReport,
     pin: Option<u8>,
     pub query: String,
     match_case: bool,

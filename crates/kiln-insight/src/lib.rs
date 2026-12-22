@@ -37,3 +37,5 @@ impl SourceFile {
         )
     }
 }
+
+pub mod templates;

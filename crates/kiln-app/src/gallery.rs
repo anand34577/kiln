@@ -80,6 +80,7 @@ fn structured(app: &mut KilnApp) {
 struct Shot {
     name: &'static str,
     size: [f32; 2],
+    scale: f32,
     theme: Theme,
     project: bool,
     prepare: fn(&mut KilnApp),
@@ -90,6 +91,7 @@ fn shot(name: &'static str, prepare: fn(&mut KilnApp)) -> Shot {
     Shot {
         name,
         size: [1360.0, 840.0],
+        scale: 1.,
         theme: Theme::Dark,
         project: true,
         prepare,
@@ -465,6 +467,53 @@ fn shots() -> Vec<Shot> {
             app.boards.clear();
             app.console_open = false;
         }),
+        shot("workshop-serial", |app| {
+            app.studio.open = true;
+            app.console_open = false;
+            app.studio.page = 2;
+            app.studio.cfg.checks = vec!["led:1".into(), "led:0".into()];
+            app.studio.cfg.commands = vec!["status".into()];
+        }),
+        shot("workshop-components", |app| {
+            app.studio.open = true;
+            app.console_open = false;
+            app.studio.page = 9;
+        }),
+        Shot {
+            size: [940., 700.],
+            ..shot("workshop-python", |app| {
+                let root = app
+                    .project
+                    .as_ref()
+                    .unwrap()
+                    .root()
+                    .parent()
+                    .unwrap()
+                    .join("Thermostat");
+                std::fs::create_dir_all(root.join("lib")).unwrap();
+                std::fs::write(
+                    root.join("main.py"),
+                    "from lib.sensor import read\nprint(read())",
+                )
+                .unwrap();
+                std::fs::write(root.join("lib/sensor.py"), "def read():\n    return 23").unwrap();
+                app.open_project(Project::open(&root).unwrap()).unwrap();
+                app.ports[0].description = Some("MicroPython board".into());
+                app.ports[0].vid = None;
+                app.ports[0].pid = None;
+                app.studio.open = true;
+                app.studio.page = 0;
+                app.console_open = false;
+                app.sidebar_open = false;
+                let plan = kiln_build::micropython::plan(app.project.as_ref().unwrap()).unwrap();
+                app.bench_done("micropython_plan", serde_json::json!({}), Ok(plan));
+            })
+        },
+        shot("workshop-release", |app| {
+            app.studio.open = true;
+            app.console_open = false;
+            app.studio.page = 6;
+        }),
         shot("dashboard", |app| {
             app.studio.open = true;
             app.builds.image = crate::firmware::Image::capture(
@@ -734,13 +783,14 @@ fn window(shot: &Shot, directory: &Path, pixels: bool) -> App<'static> {
         settings.clone(),
         project,
     );
-    let builder = Harness::builder().with_size(shot.size).with_theme(
-        if matches!(shot.theme, Theme::Light | Theme::Linen) {
+    let builder = Harness::builder()
+        .with_pixels_per_point(shot.scale)
+        .with_size(shot.size)
+        .with_theme(if matches!(shot.theme, Theme::Light | Theme::Linen) {
             egui::Theme::Light
         } else {
             egui::Theme::Dark
-        },
-    );
+        });
     let builder = if pixels { builder.wgpu() } else { builder };
     let mut harness = builder.build_ui_state(
         // Fonts take effect one frame after they are installed.
@@ -1185,6 +1235,7 @@ async fn a_plugin_runs_only_after_it_was_allowed() {
         "applied without a review"
     );
     if let Some(out) = std::env::var_os("KILN_GALLERY") {
+        std::fs::create_dir_all(&out).unwrap();
         let image = app.render().unwrap();
         image.save(Path::new(&out).join("plugin-edit.png")).unwrap();
     }
@@ -1483,6 +1534,7 @@ async fn clangd_helps_while_typing() {
             .any(|(line, text)| *line == 22 && text.contains("digitalWrit"))
     });
     if let Some(out) = std::env::var_os("KILN_GALLERY") {
+        std::fs::create_dir_all(&out).unwrap();
         let image = app.render().unwrap();
         image.save(Path::new(&out).join("language.png")).unwrap();
     }
@@ -1546,6 +1598,7 @@ async fn a_sketch_is_debugged_from_the_window() {
     };
     let picture = |app: &mut App, name: &str| {
         if let Some(out) = std::env::var_os("KILN_GALLERY") {
+            std::fs::create_dir_all(&out).unwrap();
             let image = app.render().unwrap();
             image.save(Path::new(&out).join(name)).unwrap();
         }
@@ -1594,11 +1647,17 @@ async fn a_sketch_is_debugged_from_the_window() {
     assert_eq!(app.state().0.stopped_line(), Some((line + 1, true)));
     // With the breakpoint gone the sketch keeps printing its speed.
     app.state_mut().0.toggle_breakpoint(line);
+    // A fast worker can exhaust the default budget before a fixed sleep
+    // ends. Wait for the actual UART output and keep time for the F6 check.
+    app.state_mut().0.sim.budget = 320_000_000;
     app.state_mut().0.debug_continue();
-    settle(&mut app, 1_500);
+    settle_until(&mut app, |app| {
+        let state = &app.state().0;
+        !state.sim.serial().is_empty() || state.debug.phase() == Phase::Paused
+    });
     {
         let state = &app.state().0;
-        assert_eq!(state.debug.phase(), Phase::Running);
+        assert_eq!(state.debug.phase(), Phase::Running, "{}", state.sim.reason);
         assert!(!state.sim.serial().is_empty(), "nothing printed");
     }
     picture(&mut app, "debug-running.png");
@@ -1690,7 +1749,7 @@ async fn all_dashboard_pages_render_in_a_compact_window() {
         tmp.path(),
         false,
     );
-    for page in 0..8 {
+    for page in 0..10 {
         app.state_mut().0.studio.page = page;
         app.run_steps(3);
     }
@@ -1732,4 +1791,155 @@ async fn real_avr_matrix_restores_target_and_records_sizes() {
     assert_eq!(a.selected_board, "arduino:avr:mega");
     assert_eq!(a.history.len(), 2);
     assert!(!a.builds.image.binaries.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn dashboard_saves_serial_steps_and_inspects_project_layout() {
+    use egui_kittest::kittest::Queryable;
+    let tmp = tempfile::tempdir().unwrap();
+    let mut app = window(
+        &shot("bench-actions", |a| {
+            a.studio.open = true;
+            a.console_open = false;
+            a.studio.page = 2;
+            a.studio.ops.pattern = "ready".into();
+            a.serial_input = "status".into();
+        }),
+        tmp.path(),
+        false,
+    );
+    app.run_steps(3);
+    app.get_by_label("Add check").click();
+    app.run_steps(3);
+    app.get_by_label("Save command").click();
+    app.run_steps(3);
+    assert_eq!(app.state().0.studio.cfg.checks, ["ready"]);
+    assert_eq!(app.state().0.studio.cfg.commands, ["status"]);
+    app.state_mut().0.studio.page = 8;
+    app.run_steps(3);
+    app.get_by_label("Inspect ESP32").click();
+    app.run_steps(2);
+    settle_until(&mut app, |app| !app.state().0.busy);
+    assert!(app.state().0.studio.ops.result.contains("partitions"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn micropython_window_and_component_search() {
+    use egui_kittest::kittest::Queryable;
+    let tmp = tempfile::tempdir().unwrap();
+    let mut app = window(&shot("python-window", |_| {}), tmp.path(), false);
+    let root = tmp.path().join("MicroPython");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::write(root.join("main.py"), "print(42)").unwrap();
+    let a = &mut app.state_mut().0;
+    a.open_project(Project::open(&root).unwrap()).unwrap();
+    a.studio.open = true;
+    a.console_open = false;
+    assert_eq!(a.current_target().unwrap().id, "micropython");
+    assert_eq!(a.editor_text, "print(42)");
+    app.run_steps(4);
+    app.get_by_label("Open REPL");
+    std::fs::write(root.join("sensor.py"), "pass").unwrap();
+    app.get_by_label("Review files").click();
+    app.run_steps(2);
+    settle_until(&mut app, |a| !a.state().0.busy);
+    app.run_steps(3);
+    app.get_by_label("sensor.py");
+    app.get_by_label("Deploy to COM3");
+    app.state_mut().0.selected_port.clear();
+    app.run_steps(2);
+    app.get_by_label("Select a port to deploy.");
+    app.get_by_label("Cancel review").click();
+    app.run_steps(3);
+    assert!(app.query_by_label("Copy plan").is_none());
+    app.state_mut().0.run_build(true);
+    settle_until(&mut app, |a| !a.state().0.busy);
+    app.run_steps(2);
+    app.get_by_label("Copy plan");
+    assert!(app.state().0.active_build.is_none());
+    app.state_mut().0.studio.page = 9;
+    app.state_mut().0.studio.ops.search = "lcd".into();
+    app.run_steps(3);
+    app.get_by_label("Create DisplayCounter");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn dashboard_restores_profile_and_rejects_changed_archive() {
+    use egui_kittest::kittest::Queryable;
+    let tmp = tempfile::tempdir().unwrap();
+    let mut app = window(
+        &shot("profile-recovery", |a| {
+            a.studio.open = true;
+            a.console_open = false;
+            a.studio.page = 1;
+            a.studio.profile_name = "Test profile".into();
+            a.baud_rate = 57600;
+        }),
+        tmp.path(),
+        false,
+    );
+    app.run_steps(3);
+    app.get_by_label("Save current settings").click();
+    app.run_steps(3);
+    app.state_mut().0.baud_rate = 9600;
+    app.get_by_label("Apply").click();
+    app.run_steps(3);
+    assert_eq!(app.state().0.baud_rate, 57600);
+    let dir = app
+        .state()
+        .0
+        .project
+        .as_ref()
+        .unwrap()
+        .root()
+        .join("firmware-1.0.0");
+    std::fs::create_dir(&dir).unwrap();
+    let image = dir.join("Blink.ino.hex");
+    std::fs::write(&image, b"known").unwrap();
+    let manifest = serde_json::json!({"version":"1.0.0","target":"arduino:avr:uno",
+        "sha256":{"Blink.ino.hex":crate::firmware::digest(b"known")}});
+    std::fs::write(dir.join("manifest.json"), manifest.to_string()).unwrap();
+    app.state_mut().0.studio.page = 6;
+    app.state_mut().0.studio.ops.release = "firmware-1.0.0".into();
+    for valid in [true, false] {
+        app.run_steps(3);
+        app.get_by_label("Inspect release").click();
+        app.run_steps(2);
+        settle_until(&mut app, |a| !a.state().0.busy);
+        assert_eq!(
+            app.state().0.studio.ops.passed,
+            valid,
+            "{}",
+            app.state().0.studio.ops.result
+        );
+        std::fs::write(&image, b"changed").unwrap();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn release_controls_survive_narrow_high_dpi_layouts() {
+    use egui_kittest::kittest::Queryable;
+    for scale in [1.25, 1.5, 2.] {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut app = window(
+            &Shot {
+                scale,
+                size: [940., 620.],
+                ..shot("scaled", |a| {
+                    a.studio.open = true;
+                    a.studio.page = 6;
+                    a.console_open = false;
+                    a.sidebar_open = false;
+                })
+            },
+            tmp.path(),
+            false,
+        );
+        app.run_steps(3);
+        app.get_by_label("Inspect release");
+        app.get_by_label("Verify to create firmware");
+        app.get_by_label("Devices").click();
+        app.run_steps(3);
+        app.get_by_label("Check setup");
+    }
 }

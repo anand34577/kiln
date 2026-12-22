@@ -343,6 +343,7 @@ impl KilnApp {
  ("Explain",AgentMode::Ask,"Explain my sketch, its wiring and the first thing I should check."),
  ("Review edits",AgentMode::Edit,"Review this project for timing and memory issues. Propose a small patch I can review."),
  ("Build & fix",AgentMode::Agent,"Check setup, compile this project, fix any errors and compile again. Summarize changes and memory use."),
+ ("Diagnose",AgentMode::Ask,"Use debug_context to review the latest build, diagnostics and pin conflicts alongside the serial output in context. Distinguish observed evidence from hypotheses and suggest one check at a time."),
  ("Debug AVR",AgentMode::Agent,"Compile for the selected AVR board, start debug_avr, run for 32000000 cycles, inspect serial and pins, and explain any unexpected behavior."),
  ("Test",AgentMode::Agent,"Inspect the project and run its tests without uploading. For Arduino verify the build and test expected serial behavior on a supported AVR simulator. For PlatformIO list and build tests. Distinguish building from executing."),
  ("Find a library",AgentMode::Ask,"Find relevant installed examples and recommend a library for this sketch. Explain any extra wiring.") ]{
@@ -600,6 +601,13 @@ impl KilnApp {
         });
         let port = given(&["port"])
             .or_else(|| (!self.selected_port.is_empty()).then(|| self.selected_port.clone()));
+        if let Some(files) = arguments["files"].as_array() {
+            return format!(
+                "Replace {} files on {}. Check the paths and hashes below. main.py is installed last.",
+                files.len(),
+                port.unwrap_or_default()
+            );
+        }
         match port {
             Some(port) => format!("It goes to {board} on {port} and replaces what runs there."),
             None => format!("It is built for {board}, but no port is chosen."),
@@ -610,6 +618,7 @@ impl KilnApp {
     fn approval_card(&self, ui: &mut Ui, colors: &Palette) -> Option<bool> {
         let call = self.assistant.paused.as_ref()?.pending.first()?;
         let question = match call.name.as_str() {
+            "restore_release" => "Replace firmware with this archived release?".to_owned(),
             "upload" => "Upload to the board?".to_owned(),
             "serial_write" => "Send this to the board?".to_owned(),
             "delete_file" => "Delete this file for good?".to_owned(),

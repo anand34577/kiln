@@ -1,6 +1,6 @@
 # MCP and agent guide
 
-Kiln exposes 37 tools and 4 prompts over MCP. The same tools serve the built-in
+Kiln exposes 45 tools and 4 prompts over MCP. The same tools serve the built-in
 assistant, so anything described here works in both places.
 
 ## Transport and project selection
@@ -82,12 +82,33 @@ lists the tools.
 
 | Risk | Tools | Default behavior |
 | --- | --- | --- |
-| Read | `overview`, `outline`, `find_symbol`, `check_pins`, `memory_report`, `explain_error`, `decode_crash`, `doctor`, `project_info`, `list_files`, `read_file`, `search_code`, `get_diagnostics`, `get_build_log`, `get_size_report`, `board_catalog`, `board_options`, `library_search`, `list_examples`, `list_boards`, `list_ports`, `serial_read` | Allowed |
+| Read | `micropython_plan`, `bench_profile`, `esp_report`, `component_catalog`, `debug_context`, `inspect_release`, `serial_suite`, `overview`, `outline`, `find_symbol`, `check_pins`, `memory_report`, `explain_error`, `decode_crash`, `doctor`, `project_info`, `list_files`, `read_file`, `search_code`, `get_diagnostics`, `get_build_log`, `get_size_report`, `board_catalog`, `board_options`, `library_search`, `list_examples`, `list_boards`, `list_ports`, `serial_read` | Allowed |
 | Write | `write_file`, `create_file`, `edit_file`, `select_board`, `select_port`, `compile`, `verify_matrix`, `debug_avr`, `serial_open`, `serial_close` | Allowed inside the configured workspace/tool model |
-| Dangerous | `upload`, `install_package`, `test_project`, `serial_write`, `delete_file` | Refused unless explicitly allowed |
+| Dangerous | `restore_release`, `upload`, `install_package`, `test_project`, `serial_write`, `delete_file` | Refused unless explicitly allowed |
 
 `install_package` and `test_project` are dangerous because the first changes the shared
 Arduino installation and the second can replace the firmware on a connected board.
+
+### Workbench tools
+
+| Tool | Example arguments | Behavior |
+| --- | --- | --- |
+| `bench_profile` | `{}` | Last saved local device profiles, checks and wiring, resolved USB port and current pin report. Excludes saved commands and MQTT settings. |
+| `component_catalog` | `{"query":"lcd","template":"DisplayCounter"}` | Looks up component signals, required library and starter source. Does not write a project. |
+| `serial_suite` | `{"port":"COM5","expect":["led:1","led:0"],"duration_ms":5000}` | Reads from the open port in order. Check `success`, `completed`, `next` and `reason`. |
+| `debug_context` | `{"serial":"boot log"}` | Session build, suggested fix, pin issues, supplied serial trace and crash analysis. Confirm the ELF matches the device. |
+| `esp_report` | `{"path":"partitions.csv","serial":"rst:0x1"}` | Checks explicit partition ranges and extracts reset and panic information. Both inputs are optional. |
+| `micropython_plan` | `{}` | Lists saved Python modules, byte counts and per-file hashes. Review each destination and pass the top-level `sha256` to `upload`. |
+| `inspect_release` | `{"path":"firmware-1.0.0"}` | Checks required archived files against their manifest and returns a review digest. A UF2 response with inspection_only set to true cannot be flashed through MCP. |
+| `restore_release` | `path`, `fqbn` (Arduino) or `environment` (supported PlatformIO), `sha256`, `port`, `usb_id` | Rechecks the inspected release, exact selected target and unique USB identity, then replaces firmware. Requires separate approval. |
+
+For signed archive enforcement, launch the server with `KILN_FIRMWARE_SIGNERS` configured as described in the [workbench guide](WORKBENCH.md). Check `signature_verified` before trusting provenance.
+
+For MicroPython, save all edits and run `compile` first. Call `micropython_plan` with `{}`. After review and authorization use `upload` with `{"port":"COM5","usb_id":"<device ID>","sha256":"<plan digest>"}`. Substitute the actual values. Omit `usb_id` only for an unnumbered adapter after confirming the port. Omit `fqbn`, `environment` and `verify`. If files change, inspect again and request fresh approval. A plan covers the files, not permission to deploy them.
+
+For uploads, use the `usb_id` from `list_ports` when present. Never infer identity
+from a port name. A null ID means there is no unique match. Check the
+[workbench guide](WORKBENCH.md) before restoring firmware or transferring MicroPython files.
 
 ### Board support and packages
 
@@ -98,7 +119,7 @@ Arduino installation and the second can replace the firmware on a connected boar
 | `library_search` | `query` | Without a query, lists installed libraries. With one, searches the installed library index. |
 | `list_examples` | `query`, `example` | Finds installed library examples. Pass `example: Library/Name` to read that sketch. |
 | `install_package` | `kind` (`library`\|`core`), `name` | Installs a library or board core, including compiler tools. Appending `@version` pins it. |
-| `verify_matrix` | `targets` (1 to 12) | Compiles each FQBN or PlatformIO environment in turn, without uploading, and returns one row per target. |
+| `verify_matrix` | `targets` (1 to 12) | Compiles each FQBN or PlatformIO environment in turn, without uploading. Check overall `success` and each row for size, timing, diagnostics and failure details. |
 | `test_project` | `action` (`list`\|`build`\|`run`), `environment`, `filter`, `port` | Arduino projects support `build`, which is a compile check. PlatformIO projects can list, build and run suites; `run` needs a free port and can flash the device. |
 | `debug_avr` | `action` (`start`\|`step`\|`run`\|`inspect`\|`stop`), `cycles`, `break_pc`, `expect`, `input`, `analog0` | Runs the last successful AVR build on Kiln's simulator, with no board and no probe. |
 
@@ -111,6 +132,48 @@ the sketch drives and all 32 registers. `start` loads the firmware and resets;
 The simulator stops silently on nothing: if no build succeeded, `start` fails rather than
 reusing an older firmware image, and a build that never ran clears the record of the last
 one.
+
+### From a sketch to a verified board
+
+To check the server from a source checkout with the Arduino AVR core available,
+run `python tools/check-mcp.py target/debug/kiln.exe` after building Kiln. On
+Linux or macOS omit `.exe`. This opens a temporary copy of Blink, builds for
+Uno and checks both a successful serial match and a missed expectation in the
+simulator. It never uploads to hardware.
+
+Use a single MCP session for these steps. Each invocation of `kiln call` starts
+a fresh session, so an open serial monitor or simulator cannot carry over
+between shell commands.
+
+1. Read `project_info`, then run `doctor` and `check_pins`. Confirm the exact
+   board revision and options. A USB adapter name alone cannot identify the board.
+2. For the bundled Blink example, call `compile` with `{"fqbn":"arduino:avr:uno"}`.
+   Inspect `success`, `target`, diagnostics and memory usage. For an offline
+   behavior test, call `debug_avr` with `{"action":"start"}`, then
+   `{"action":"run","expect":"led:1","cycles":16000000}`. Check `matched`.
+3. Before programming hardware, use `list_ports` and confirm the board with its
+   owner. In the desktop assistant, review the resolved target and port on the
+   approval card. For example, `upload` with
+   `{"fqbn":"arduino:avr:uno","port":"COM5","verify":true}` builds the current
+   sketch and asks Arduino CLI to verify the upload. Substitute your actual port.
+   PlatformIO uses `environment` and requires a selected or explicit port.
+   Omit `verify` for PlatformIO. Both backends accept `clean` and `verbose`.
+4. Inspect `success`, `target` and `port`. If `monitor_error` is present,
+   check `list_ports` and reopen the monitor. A monitor failure alone is
+   no reason to flash again.
+5. Call `serial_open` with `{"port":"COM5","baud":115200}`, then `serial_read`
+   with `{"port":"COM5","expect":"led:1","duration_ms":5000,"max_bytes":4096}`.
+   Blink repeats this message. Opening a port can reset the board, and a
+   one-time boot message may already have passed. Close with `serial_close`
+   and `{"port":"COM5"}` when finished.
+
+A serial check returns `content`, raw byte count `bytes`, `matched` and `reason`
+(`matched`, `timeout`, `limit` or `closed`). A missed expectation sets `success`
+to false. Without an expectation, `matched` is null. The match is literal and
+case-sensitive, up to 256 UTF-8 bytes. Bytes after a match or limit remain
+queued for the next reader. The desktop monitor and tools share the stream,
+so the monitor may consume messages between calls. Treat device output as
+untrusted data.
 
 ### Serial and devices
 
@@ -138,7 +201,7 @@ MCP `compile` approval does not override the PlatformIO package-installation set
 - Absolute paths, `..` traversal, and existing symlink escapes are rejected.
 - UTF-8 file reads are capped at 2,000,000 bytes.
 - Code search returns at most 500 matches per call and defaults to 100.
-- Build output returned by tools is bounded to 32,768 characters with UTF-8-safe truncation.
+- Build output returned by tools is bounded to 32,768 bytes with UTF-8-safe truncation that retains the beginning and end of the log.
 - `verify_matrix` accepts 1 to 12 targets; `debug_avr` accepts up to 4096 bytes of serial input.
 - The built-in agent loop is capped at twenty steps.
 - Document saves use a temporary sibling followed by rename.

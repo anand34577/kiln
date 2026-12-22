@@ -9,12 +9,14 @@ use kiln_project::ProjectKind;
 pub enum BackendId {
     Arduino,
     PlatformIo,
+    MicroPython,
 }
 
 impl BackendId {
     pub fn for_project(kind: ProjectKind) -> Self {
         match kind {
             ProjectKind::Arduino => Self::Arduino,
+            ProjectKind::MicroPython => Self::MicroPython,
             ProjectKind::PlatformIo => Self::PlatformIo,
         }
     }
@@ -31,6 +33,14 @@ pub struct Target {
 }
 
 impl Target {
+    pub fn micropython() -> Self {
+        Self {
+            id: "micropython".into(),
+            name: "MicroPython".into(),
+            fqbn: None,
+            environment: None,
+        }
+    }
     pub fn arduino(fqbn: impl Into<String>, name: impl Into<String>) -> Self {
         let fqbn = fqbn.into();
         Self {
@@ -66,6 +76,9 @@ pub struct BuildRequest {
     /// Compile for a debugger: names and lines kept, little rearranged.
     pub optimize_for_debug: bool,
     pub upload: bool,
+    pub verify_upload: bool,
+    pub usb_id: Option<String>,
+    pub python_digest: Option<String>,
     pub secret_include: Option<PathBuf>,
 }
 
@@ -84,6 +97,9 @@ impl BuildRequest {
             export_binaries: false,
             optimize_for_debug: false,
             upload: false,
+            verify_upload: false,
+            usb_id: None,
+            python_digest: None,
             secret_include: None,
         }
     }
@@ -95,7 +111,9 @@ pub struct UploadRequest {
     pub target: Target,
     pub build_dir: PathBuf,
     pub port: Option<String>,
+    pub recipe: Option<crate::platformio::RecoveryRecipe>,
     pub programmer: Option<String>,
+    pub usb_id: Option<String>,
     pub verify: bool,
     pub verbose: bool,
 }
@@ -107,8 +125,10 @@ impl UploadRequest {
             target: request.target.clone(),
             build_dir: request.build_dir.clone(),
             port: request.port.clone(),
+            recipe: None,
             programmer: None,
-            verify: false,
+            usb_id: request.usb_id.clone(),
+            verify: request.verify_upload,
             verbose: request.verbose,
         }
     }

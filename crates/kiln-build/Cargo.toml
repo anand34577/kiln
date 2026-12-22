@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+kiln-serial = { path = "../kiln-serial" }
 async-trait.workspace = true
 dunce.workspace = true
 kiln-core = { path = "../kiln-core" }
@@ -19,5 +20,6 @@ tokio.workspace = true
 tokio-util.workspace = true
 tracing.workspace = true
 
-[dev-dependencies]
 tempfile = "3"
+
+sha2 = "0.11"

@@ -35,7 +35,8 @@ New-Item -ItemType Directory -Force $stage | Out-Null
 Copy-Item -LiteralPath $kit -Destination (Join-Path $stage 'starter') -Recurse -Force
 Copy-Item $program, (Join-Path $root 'README.md'), (Join-Path $root 'LICENSE') $stage -Force
 Copy-Item (Join-Path $root 'assets\fonts\*-OFL.txt') $stage -Force
-Copy-Item (Join-Path $root 'docs') $stage -Recurse -Force
+python (Join-Path $root 'tools/package_docs.py') $stage
+if ($LASTEXITCODE) { throw 'Public documentation staging failed' }
 # Only distribute example source. Local build trees may contain firmware or credentials.
 foreach ($relative in @(
     'examples/README.md','examples/Blink/Blink.ino','examples/ESP32Info/ESP32Info.ino',
@@ -57,17 +58,22 @@ if ($WithESP32) {
 $made += $zip
 # A leftover staging folder in dist is how an older extraction gets picked by a
 # wildcard later, so the copy is removed once the archive exists.
-Remove-Item -LiteralPath (Split-Path -Parent $stage) -Recurse -Force
+$stagingRoot = (Resolve-Path -LiteralPath (Split-Path -Parent $stage)).Path
+if ((Split-Path -Parent $stagingRoot) -ne (Resolve-Path -LiteralPath $dist).Path -or
+    (Split-Path -Leaf $stagingRoot) -notmatch '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$') {
+    throw "Unexpected staging directory $stagingRoot"
+}
 
 if (-not $NoInstaller) {
     $inno = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") |
         Where-Object { Test-Path $_ } | Select-Object -First 1
     if (-not $inno) { throw 'Inno Setup 6 was not found. Use -NoInstaller for the zip alone.' }
-    & $inno /Qp "/DAppVersion=$version" (Join-Path $root 'packaging\windows\kiln.iss')
+    & $inno /Qp "/DPublicDocs=$stage\docs" "/DAppVersion=$version" (Join-Path $root 'packaging\windows\kiln.iss')
     if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed with $LASTEXITCODE" }
     $made += Join-Path $dist "$name-setup.exe"
 }
 
+Remove-Item -LiteralPath $stagingRoot -Recurse -Force
 $sums = foreach ($file in $made) {
     '{0}  {1}' -f (Get-FileHash $file -Algorithm SHA256).Hash.ToLower(), (Split-Path -Leaf $file)
 }
