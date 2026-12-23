@@ -4,6 +4,10 @@ What changed in each release, written for the person using the program rather th
 who wrote it. The repository's [CHANGELOG.md](https://github.com/anand34577/kiln/blob/main/CHANGELOG.md)
 has the same list with more detail.
 
+## 0.8.1, December 2026
+
+**Build locks release reliably.** Finish a build and start another without a stale project lock, including when another process still holds a handle to the lock file. This fixes lock reacquisition on macOS.
+
 ## 0.8.0, December 2026
 
 **A more comfortable workbench.** Scale the whole interface or change the editor font with the keyboard, install clangd with one click, and choose an AI provider's model at runtime. Git history now has a connected timeline, and long operations show progress.

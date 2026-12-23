@@ -119,9 +119,20 @@ fn build_directories_stay_in_workspace() {
     assert!(validate_build_dir(&request).is_err());
 }
 
+/// A workspace build lock that is released explicitly when dropped.
+pub struct ProjectLock(std::fs::File);
+
+impl Drop for ProjectLock {
+    fn drop(&mut self) {
+        // Closing one descriptor does not release flock while a cloned or
+        // inherited descriptor remains open in another thread or child.
+        let _ = self.0.unlock();
+    }
+}
+
 /// One writer per workspace across the GUI and independent MCP/CLI processes.
 /// The OS releases this advisory lock even if Kiln terminates mid-build.
-pub fn project_lock(root: &Path) -> Result<std::fs::File> {
+pub fn project_lock(root: &Path) -> Result<ProjectLock> {
     let dir = root.join(".kiln");
     std::fs::create_dir_all(&dir)?;
     if dir.is_symlink() || dunce::canonicalize(&dir)? != dir {
@@ -146,7 +157,7 @@ pub fn project_lock(root: &Path) -> Result<std::fs::File> {
             "Cannot lock build folder. Check for another Kiln build. {e}"
         ))
     })?;
-    Ok(file)
+    Ok(ProjectLock(file))
 }
 
 #[test]
@@ -157,4 +168,18 @@ fn workspace_build_lock_excludes_a_second_writer_and_releases_on_drop() {
     assert!(project_lock(&root).is_err());
     drop(guard);
     assert!(project_lock(&root).is_ok());
+}
+
+#[test]
+fn workspace_lock_releases_with_a_cloned_handle_still_open() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(tmp.path()).unwrap();
+    let guard = project_lock(&root).unwrap();
+    let inherited = guard.0.try_clone().unwrap();
+    assert!(project_lock(&root).is_err());
+
+    drop(guard);
+
+    assert!(project_lock(&root).is_ok());
+    drop(inherited);
 }

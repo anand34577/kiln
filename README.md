@@ -5,7 +5,7 @@
 <p align="center">
   <a href="https://github.com/anand34577/kiln/actions/workflows/ci.yml"><img src="https://github.com/anand34577/kiln/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <img src="https://img.shields.io/badge/licence-GPL--3.0-blue" alt="Licence: GPL-3.0">
-  <img src="https://img.shields.io/badge/version-0.8.0-informational" alt="Version 0.8.0">
+  <img src="https://img.shields.io/badge/version-0.8.1-informational" alt="Version 0.8.1">
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey" alt="Windows, Linux and macOS">
 </p>
 
@@ -54,9 +54,9 @@ Take the files from [Releases](https://github.com/anand34577/kiln/releases).
 
 | Platform | File |
 | --- | --- |
-| Windows 10/11, 64-bit | `kiln-0.8.0-windows-x86_64-setup.exe` (installer) or `kiln-0.8.0-windows-x86_64.zip` (portable) |
-| Linux x86-64 | `kiln-0.8.0-linux-x86_64.tar.gz` |
-| macOS (Apple silicon) | `kiln-0.8.0-macos-aarch64.tar.gz` |
+| Windows 10/11, 64-bit | `kiln-0.8.1-windows-x86_64-setup.exe` (installer) or `kiln-0.8.1-windows-x86_64.zip` (portable) |
+| Linux x86-64 | `kiln-0.8.1-linux-x86_64.tar.gz` |
+| macOS (Apple silicon) | `kiln-0.8.1-macos-aarch64.tar.gz` |
 
 The installer needs no administrator rights and can add a desktop shortcut and a `PATH`
 entry; both are optional. Uninstalling keeps your settings and projects. The portable ZIP

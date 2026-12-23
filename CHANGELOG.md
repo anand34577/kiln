@@ -4,6 +4,12 @@ All notable changes to Kiln are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.1] - 2026-12-23
+
+### Fixed
+
+- Build locks are released explicitly when a build finishes, so a cloned or inherited file handle cannot keep the project locked. This fixes lock reacquisition on macOS.
+
 ## [0.8.0] - 2026-12-22
 
 ### Added
