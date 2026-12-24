@@ -10,7 +10,7 @@ pub enum AgentError {
     Http(#[from] reqwest::Error),
     #[error("JSON error: {0}")]
     Json(#[from] serde_json::Error),
-    #[error("I/O error: {0}")]
+    #[error("{}", kiln_core::text::plain_io(.0))]
     Io(#[from] std::io::Error),
     #[error("tool error: {0}")]
     Tool(#[from] kiln_mcp::ToolError),

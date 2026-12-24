@@ -26,7 +26,7 @@ pub(crate) fn arduino_cache(root: &Path, target: &Target, cli: &Path) -> PathBuf
     let mut hasher = DefaultHasher::new();
     target.fqbn.hash(&mut hasher);
     cli.hash(&mut hasher);
-    root.join(".kiln")
+    kiln_build::work_folder(root)
         .join("arduino")
         .join(format!("{:016x}", hasher.finish()))
 }

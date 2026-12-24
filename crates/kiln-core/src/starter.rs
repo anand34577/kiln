@@ -134,8 +134,15 @@ fn locate() -> io::Result<Option<(PathBuf, PathBuf, PathBuf)>> {
     let parent = std::env::var_os("KILN_STARTER_HOME")
         .map(PathBuf::from)
         .or_else(|| {
-            directories::ProjectDirs::from("studio", "kiln", "kiln")
-                .map(|d| d.data_local_dir().to_owned())
+            let data = directories::ProjectDirs::from("studio", "kiln", "kiln")?
+                .data_local_dir()
+                .to_owned();
+            // The compilers in the kit cannot start their own parts from a
+            // folder with other letters, so the kit goes to a plain one.
+            Some(match crate::plain::folder() {
+                Some(plain) if !crate::plain::is_plain(&data) => plain.to_owned(),
+                _ => data,
+            })
         })
         .ok_or_else(|| io::Error::other("Cannot find user data folder"))?;
     Ok(Some((cli, root, parent)))

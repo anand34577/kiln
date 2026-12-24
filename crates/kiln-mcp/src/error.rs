@@ -8,15 +8,15 @@ pub enum ToolError {
     UnknownTool(String),
     #[error("approval required for {0}; explicit user permission is required")]
     ApprovalRequired(String),
-    #[error("project error: {0}")]
+    #[error("{0}")]
     Project(#[from] kiln_project::ProjectError),
-    #[error("build error: {0}")]
+    #[error("{0}")]
     Build(#[from] kiln_build::BuildError),
-    #[error("serial error: {0}")]
+    #[error("{0}")]
     Serial(#[from] kiln_serial::SerialError),
-    #[error("core error: {0}")]
+    #[error("{0}")]
     Core(#[from] kiln_core::CoreError),
-    #[error("I/O error: {0}")]
+    #[error("{}", kiln_core::text::plain_io(.0))]
     Io(#[from] std::io::Error),
     #[error("JSON error: {0}")]
     Json(#[from] serde_json::Error),

@@ -674,6 +674,13 @@ fn window_control(ui: &mut Ui, control: WindowControl, colors: &Palette) -> egui
             },
         );
     }
+    let name = match control {
+        WindowControl::Minimize => "Minimise",
+        WindowControl::Maximize { maximized: true } => "Restore",
+        WindowControl::Maximize { .. } => "Maximise",
+        WindowControl::Close => "Close",
+    };
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
     let color = if response.hovered() {
         if close {
             Color32::WHITE

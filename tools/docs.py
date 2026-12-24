@@ -276,6 +276,24 @@ def anchors(markdown):
     }
 
 
+# Files that name the current version, and how they write it.
+VERSIONED = ["README.md", "SECURITY.md", "docs/quick-start.md", "docs/releasing.md",
+             "docs/wiki/Getting-Started.md"]
+VERSION = re.compile(r"kiln-(\d+\.\d+\.\d+)-|\bKiln (\d+\.\d+(?:\.\d+)?)|"
+                     r"version-(\d+\.\d+\.\d+)|\| (\d+\.\d+)\.x \| Yes")
+
+
+def old_versions(text, current):
+    """The versions a guide names that are not the one in Cargo.toml."""
+    named = (next(filter(None, found)) for found in VERSION.findall(text))
+    return [version for version in named if not f"{current}.".startswith(f"{version}.")]
+
+
+def current_version():
+    manifest = (ROOT / "Cargo.toml").read_text(encoding="utf-8")
+    return re.search(r'(?m)^version = "([^"]+)"', manifest).group(1)
+
+
 def check(pages=PAGES, verbose=True):
     """Report broken links, images and anchors. Returns the problems found."""
     problems = []
@@ -298,6 +316,11 @@ def check(pages=PAGES, verbose=True):
                     problems.append(
                         f"{shown(path)}: no heading #{parts.fragment} in {shown(destination)}"
                     )
+    current = current_version()
+    for name in VERSIONED:
+        text = (ROOT / name).read_text(encoding="utf-8")
+        for version in old_versions(text, current):
+            problems.append(f"{name}: names version {version}, but this is {current}")
     if verbose:
         for problem in problems:
             print(f"broken: {problem}")

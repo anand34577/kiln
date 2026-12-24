@@ -149,9 +149,7 @@ async fn download(asset: &Asset, progress: impl Fn(u64)) -> Result<Vec<u8>, Stri
         Some(_) => {
             Err("The download is not the file the release announced, so it was thrown away.".into())
         }
-        // The release published no digest. The https connection to the
-        // official release is what vouches for the file.
-        None => Ok(archive),
+        None => Err("This clangd release has no published checksum, so the download could not be checked and was thrown away. Install clangd yourself and set its path below.".into()),
     }
 }
 
@@ -311,6 +309,33 @@ mod tests {
     fn the_tool_folder_is_inside_the_user_data_area() {
         let dir = tool_dir().unwrap();
         assert!(dir.ends_with("clangd-v1"), "{}", dir.display());
+    }
+
+    #[tokio::test]
+    async fn only_a_download_with_the_published_checksum_is_kept() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        for (sha256, kept) in [(Some(abc), true), (Some("00"), false), (None, false)] {
+            let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("http://{}/clangd.zip", server.local_addr().unwrap());
+            tokio::spawn(async move {
+                let (mut stream, _) = server.accept().await.unwrap();
+                let mut seen = Vec::new();
+                while !seen.ends_with(b"\r\n\r\n") {
+                    assert!(stream.read_buf(&mut seen).await.unwrap() > 0);
+                }
+                let answer =
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nabc";
+                stream.write_all(answer).await.unwrap();
+            });
+            let asset = Asset {
+                url,
+                size: 3,
+                sha256: sha256.map(str::to_owned),
+                version: "1".into(),
+            };
+            assert_eq!(download(&asset, |_| {}).await.is_ok(), kept, "{sha256:?}");
+        }
     }
 
     #[test]

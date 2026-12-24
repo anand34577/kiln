@@ -1,21 +1,21 @@
+use crate::mqtt::{self, News, Options, Publisher};
 use crate::{
     app::KilnApp,
-    components::{text_button, ButtonKind},
+    components::{field, secret_field, text_button, ButtonKind},
     studio::heading,
 };
 use egui::Ui;
-use rumqttc::{AsyncClient, Event, Incoming, MqttOptions, QoS, Transport};
 
 use std::{
     collections::VecDeque,
     sync::mpsc::{sync_channel, Receiver},
     time::Duration,
 };
-use tokio::task::JoinHandle;
+use tokio::task::AbortHandle;
 
 struct Connection {
-    client: AsyncClient,
-    task: JoinHandle<()>,
+    client: Publisher,
+    task: AbortHandle,
     events: Receiver<String>,
 }
 impl Drop for Connection {
@@ -102,50 +102,32 @@ async fn deploy(
         "Device accepted the image ({status}). Check its running version after reboot."
     ))
 }
-fn connect(opts: MqttOptions, topic: String, handle: &tokio::runtime::Handle) -> Connection {
-    let (client, mut event_loop) = AsyncClient::new(opts, 24);
+fn connect(options: Options, handle: &tokio::runtime::Handle) -> Connection {
     let (tx, events) = sync_channel(128);
-    let worker = client.clone();
-    let task = handle.spawn(async move {
-        loop {
-            let text = match event_loop.poll().await {
-                Ok(Event::Incoming(Incoming::ConnAck(_))) => {
-                    if worker
-                        .try_subscribe(topic.clone(), QoS::AtMostOnce)
-                        .is_err()
-                    {
-                        let _ = tx.try_send("Subscription failed".into());
-                        break;
-                    }
-                    "Connected".to_owned()
-                }
-                Ok(Event::Incoming(Incoming::SubAck(a))) => {
-                    format!("Subscription · {:?}", a.return_codes)
-                }
-                Ok(Event::Incoming(Incoming::Publish(p))) => {
-                    let data = &p.payload[..p.payload.len().min(4096)];
-                    format!(
-                        "{}  {}    {}",
-                        chrono::Local::now().format("%H:%M:%S"),
-                        p.topic,
-                        String::from_utf8_lossy(data)
-                    )
-                }
-                Ok(_) => continue,
-                Err(e) => {
-                    let _ = tx.try_send(format!("Disconnected · {e}"));
-                    break;
-                }
-            };
-            if tx.try_send(text).is_err() {
-                break;
-            }
+    let reason = tx.clone();
+    let (client, connection) = mqtt::start(options, handle, move |news| {
+        tx.try_send(match news {
+            News::Connected => "Connected".to_owned(),
+            News::Subscribed(true) => "Subscribed".into(),
+            News::Subscribed(false) => "The broker refused this topic".into(),
+            News::Message { topic, payload } => format!(
+                "{}  {topic}    {}",
+                chrono::Local::now().format("%H:%M:%S"),
+                String::from_utf8_lossy(&payload[..payload.len().min(4096)])
+            ),
+        })
+        .is_ok()
+    });
+    let stop = connection.abort_handle();
+    handle.spawn(async move {
+        if let Ok(Err(error)) = connection.await {
+            let _ = reason.try_send(format!("Disconnected · {error}"));
         }
     });
     Connection {
         client,
         events,
-        task,
+        task: stop,
     }
 }
 impl KilnApp {
@@ -185,61 +167,49 @@ impl KilnApp {
         let n = &mut self.studio.net;
         ui.add_enabled_ui(n.link.is_none(), |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.add(
-                    egui::TextEdit::singleline(&mut cfg.broker)
-                        .hint_text("Broker hostname")
-                        .desired_width(200.),
+                field(ui, &mut cfg.broker, "Broker hostname", 200.0);
+                crate::components::number(
+                    ui,
+                    "Broker port",
+                    egui::DragValue::new(&mut cfg.port).range(1..=65535),
                 );
-                ui.add(egui::DragValue::new(&mut cfg.port).range(1..=65535));
                 if ui.checkbox(&mut cfg.tls, "TLS").changed() {
                     cfg.port = if cfg.tls { 8883 } else { 1883 };
                 }
             });
             ui.horizontal_wrapped(|ui| {
                 ui.label("Subscribe");
-                ui.text_edit_singleline(&mut cfg.topic);
+                field(ui, &mut cfg.topic, "Topic to follow", 200.0);
             });
             if cfg.tls {
                 ui.horizontal_wrapped(|ui| {
-                    ui.add(
-                        egui::TextEdit::singleline(&mut cfg.user)
-                            .hint_text("Username")
-                            .desired_width(160.),
-                    );
-                    ui.add(
-                        egui::TextEdit::singleline(&mut n.password)
-                            .password(true)
-                            .hint_text("Password")
-                            .desired_width(160.),
-                    );
+                    field(ui, &mut cfg.user, "Username", 160.0);
+                    secret_field(ui, &mut n.password, "Password", 160.0);
                 });
             } else {
                 ui.weak("Plain TCP is unencrypted. Only anonymous connections are allowed.");
             }
         });
         if n.link.is_none() {
-            if ui
-                .add_enabled(
-                    !cfg.broker.trim().is_empty() && !cfg.topic.trim().is_empty(),
-                    egui::Button::new("Connect & subscribe"),
-                )
-                .clicked()
+            if text_button(
+                ui,
+                "Connect & subscribe",
+                ButtonKind::Secondary,
+                !cfg.broker.trim().is_empty() && !cfg.topic.trim().is_empty(),
+            )
+            .clicked()
             {
-                let mut options = MqttOptions::new(
-                    format!("kiln-{}", &uuid::Uuid::new_v4().simple().to_string()[..16]),
-                    cfg.broker.trim(),
-                    cfg.port,
-                );
-                options
-                    .set_keep_alive(Duration::from_secs(20))
-                    .set_max_packet_size(256 * 1024, 256 * 1024);
-                if cfg.tls {
-                    options.set_transport(Transport::tls_with_default_config());
-                    if !cfg.user.is_empty() {
-                        options.set_credentials(&cfg.user, std::mem::take(&mut n.password));
-                    }
-                }
-                n.link = Some(connect(options, cfg.topic.clone(), &self.handle));
+                let id = uuid::Uuid::new_v4().simple().to_string();
+                let password = std::mem::take(&mut n.password);
+                let options = Options {
+                    id: format!("kiln-{}", &id[..16]),
+                    host: cfg.broker.trim().to_owned(),
+                    port: cfg.port,
+                    tls: cfg.tls,
+                    login: (cfg.tls && !cfg.user.is_empty()).then(|| (cfg.user.clone(), password)),
+                    topic: cfg.topic.clone(),
+                };
+                n.link = Some(connect(options, &self.handle));
                 n.messages.push_front("Connecting…".into());
             }
         } else if text_button(ui, "Disconnect", ButtonKind::Secondary, true).clicked() {
@@ -247,16 +217,8 @@ impl KilnApp {
             n.messages.push_front("Disconnected".into());
         }
         ui.horizontal_wrapped(|ui| {
-            ui.add(
-                egui::TextEdit::singleline(&mut n.publish)
-                    .hint_text("Publish topic")
-                    .desired_width(160.),
-            );
-            ui.add(
-                egui::TextEdit::singleline(&mut n.payload)
-                    .hint_text("Payload")
-                    .desired_width(180.),
-            );
+            field(ui, &mut n.publish, "Publish topic", 160.0);
+            field(ui, &mut n.payload, "Payload", 180.0);
             if text_button(
                 ui,
                 "Publish",
@@ -266,13 +228,8 @@ impl KilnApp {
             .clicked()
             {
                 if let Some(link) = &n.link {
-                    if let Err(e) = link.client.try_publish(
-                        &n.publish,
-                        QoS::AtMostOnce,
-                        false,
-                        n.payload.as_bytes(),
-                    ) {
-                        self.studio.notice = e.to_string();
+                    if let Err(e) = link.client.publish(&n.publish, n.payload.as_bytes()) {
+                        self.studio.notice = e;
                     }
                 }
             }
@@ -315,14 +272,17 @@ impl KilnApp {
         for name in bins {
             ui.radio_value(&mut s.selected_bin, name.clone(), name);
         }
-        ui.add(
-            egui::TextEdit::singleline(&mut s.cfg.endpoint)
-                .hint_text("https://device.example/firmware"),
+        field(
+            ui,
+            &mut s.cfg.endpoint,
+            "https://device.example/firmware",
+            f32::INFINITY,
         );
-        ui.add(
-            egui::TextEdit::singleline(&mut n.token)
-                .password(true)
-                .hint_text("Optional one-use bearer token"),
+        secret_field(
+            ui,
+            &mut n.token,
+            "Optional one-use bearer token",
+            f32::INFINITY,
         );
         let signature = format!("{} {} {}", s.cfg.endpoint, s.selected_bin, image.created);
         if n.confirmed != signature {
@@ -333,16 +293,17 @@ impl KilnApp {
             &mut s.confirm,
             "I verified the device, image and recovery procedure",
         );
-        if ui
-            .add_enabled(
-                s.confirm
-                    && !self.busy
-                    && !self.agent_busy
-                    && !self.packages.running
-                    && image.binaries.contains_key(&s.selected_bin),
-                egui::Button::new("Deploy firmware"),
-            )
-            .clicked()
+        if text_button(
+            ui,
+            "Deploy firmware",
+            ButtonKind::Secondary,
+            s.confirm
+                && !self.busy
+                && !self.agent_busy
+                && !self.packages.running
+                && image.binaries.contains_key(&s.selected_bin),
+        )
+        .clicked()
         {
             match endpoint(&s.cfg.endpoint) {
                 Err(e) => s.notice = e.to_string(),
@@ -368,23 +329,15 @@ impl KilnApp {
         heading(ui,"Project secrets","Store values in your operating system keychain. Use uppercase names like WIFI_PASSWORD.");
         let s = &mut self.studio;
         ui.horizontal_wrapped(|ui| {
-            ui.add(
-                egui::TextEdit::singleline(&mut s.key)
-                    .hint_text("NAME")
-                    .desired_width(160.),
-            );
-            ui.add(
-                egui::TextEdit::singleline(&mut s.value)
-                    .password(true)
-                    .hint_text("Value")
-                    .desired_width(160.),
-            );
-            if ui
-                .add_enabled(
-                    identifier(&s.key) && !s.value.is_empty(),
-                    egui::Button::new("Store"),
-                )
-                .clicked()
+            field(ui, &mut s.key, "NAME", 160.0);
+            secret_field(ui, &mut s.value, "Value", 160.0);
+            if text_button(
+                ui,
+                "Store",
+                ButtonKind::Secondary,
+                identifier(&s.key) && !s.value.is_empty(),
+            )
+            .clicked()
             {
                 match key(&s.scope, &s.key).and_then(|k| Ok(k.set_password(&s.value)?)) {
                     Ok(()) => {
@@ -425,7 +378,7 @@ impl KilnApp {
                 ("Verify with secrets", false),
                 ("Upload with secrets", true),
             ] {
-                if ui.add_enabled(enabled, egui::Button::new(label)).clicked() {
+                if text_button(ui, label, ButtonKind::Secondary, enabled).clicked() {
                     match header(&self.studio.scope, &self.studio.cfg.keys) {
                         Ok(h) => {
                             self.builds.header = Some(h);
@@ -462,12 +415,15 @@ async fn mqtt_local_publish_and_subscribe() {
     }
     tokio::time::timeout(Duration::from_secs(5), async {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let opts = MqttOptions::new(
-            "kiln-test",
-            "127.0.0.1",
-            listener.local_addr().unwrap().port(),
-        );
-        let conn = connect(opts, "test/#".into(), &tokio::runtime::Handle::current());
+        let options = Options {
+            id: "kiln-test".into(),
+            host: "127.0.0.1".into(),
+            port: listener.local_addr().unwrap().port(),
+            tls: false,
+            login: None,
+            topic: "test/#".into(),
+        };
+        let conn = connect(options, &tokio::runtime::Handle::current());
         let (mut s, _) = listener.accept().await.unwrap();
         assert_eq!(packet(&mut s).await.0, 16);
         s.write_all(&[32, 2, 0, 0]).await.unwrap();
@@ -475,9 +431,7 @@ async fn mqtt_local_publish_and_subscribe() {
         assert_eq!(kind, 130);
         assert!(b.windows(6).any(|x| x == b"test/#"));
         s.write_all(&[144, 3, b[0], b[1], 0]).await.unwrap();
-        conn.client
-            .try_publish("test/a", QoS::AtMostOnce, false, b"ok".as_slice())
-            .unwrap();
+        conn.client.publish("test/a", b"ok").unwrap();
         let (kind, data) = packet(&mut s).await;
         assert_eq!(kind, 48);
         assert_eq!(data, b"\0\x06test/aok");

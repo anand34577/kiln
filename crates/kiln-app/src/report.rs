@@ -15,7 +15,7 @@ fn json(value: &impl Serialize) -> Result<()> {
 }
 
 pub(crate) async fn doctor(arguments: ReportArgs) -> Result<()> {
-    let checks = make_registry(&arguments.project, Vec::new())?
+    let checks = make_registry(&arguments.project, &arguments.target, Vec::new())?
         .doctor()
         .await?;
     if arguments.json {
@@ -40,7 +40,7 @@ pub(crate) async fn doctor(arguments: ReportArgs) -> Result<()> {
 }
 
 pub(crate) fn pins(arguments: ReportArgs) -> Result<()> {
-    let report = make_registry(&arguments.project, Vec::new())?.pins()?;
+    let report = make_registry(&arguments.project, &arguments.target, Vec::new())?.pins()?;
     if arguments.json {
         return json(&report);
     }
@@ -67,7 +67,7 @@ pub(crate) fn pins(arguments: ReportArgs) -> Result<()> {
 }
 
 pub(crate) fn memory(arguments: ReportArgs) -> Result<()> {
-    let map = make_registry(&arguments.project, Vec::new())?.memory()?;
+    let map = make_registry(&arguments.project, &arguments.target, Vec::new())?.memory()?;
     if arguments.json {
         return json(&map);
     }
@@ -91,7 +91,7 @@ pub(crate) fn explain(arguments: ReportArgs) -> Result<()> {
     let mut text = String::new();
     std::io::stdin().read_to_string(&mut text)?;
     // Outside a project the meaning is still known, only not the names.
-    let crash = match make_registry(&arguments.project, Vec::new()) {
+    let crash = match make_registry(&arguments.project, &arguments.target, Vec::new()) {
         Ok(registry) => registry.crash(&text)?,
         Err(_) => kiln_insight::crash::crash(&text, None),
     };

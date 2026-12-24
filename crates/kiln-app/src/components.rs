@@ -347,7 +347,7 @@ fn segments<T: Copy + PartialEq>(
         .map(|(_, label)| measure(ui, label, FontId::proportional(TEXT_SMALL)))
         .collect();
     let total: f32 = galleys.iter().map(|g| g.size().x + SPACE_XL_PAD).sum();
-    let (outer, _) = ui.allocate_exact_size(vec2(total, height), Sense::hover());
+    let (outer, whole) = ui.allocate_exact_size(vec2(total, height), Sense::hover());
     ui.painter().rect(
         outer,
         CornerRadius::same(RADIUS_SM),
@@ -361,7 +361,7 @@ fn segments<T: Copy + PartialEq>(
         let width = galley.size().x + SPACE_XL_PAD;
         let rect = Rect::from_min_size(pos2(left, outer.top()), vec2(width, height));
         left += width;
-        let id = ui.scope_id().with(("segment", label, outer.left() as i32));
+        let id = whole.id.with(("segment", label));
         let response = ui.interact(rect, id, Sense::click());
         let on = *current == *value;
         let (fill, text) = if on {
@@ -397,15 +397,39 @@ fn segments<T: Copy + PartialEq>(
 
 const SPACE_XL_PAD: f32 = 24.0;
 
-/// A single-line input at control height with its text centred.
+/// Say what a control is for, to people who cannot see where it stands.
+pub(crate) fn name(ui: &Ui, response: &Response, name: &str) {
+    ui.ctx()
+        .accesskit_node_builder(response.id, |node| node.set_label(name));
+}
+
+/// A number that can be typed or dragged.
+pub(crate) fn number(ui: &mut Ui, label: &str, value: egui::DragValue<'_>) -> Response {
+    let response = ui.add(value);
+    name(ui, &response, label);
+    response
+}
+
+/// A single-line input at control height with its text centred. The hint is
+/// also its name; use [`name`] where the hint is an example.
 pub(crate) fn field(ui: &mut Ui, text: &mut String, hint: &str, width: f32) -> Response {
+    input(ui, text, hint, width, false)
+}
+
+/// The same input with its text hidden.
+pub(crate) fn secret_field(ui: &mut Ui, text: &mut String, hint: &str, width: f32) -> Response {
+    input(ui, text, hint, width, true)
+}
+
+fn input(ui: &mut Ui, text: &mut String, hint: &str, width: f32, secret: bool) -> Response {
     let colors = app_palette(ui);
     let height = app_metrics(ui).control - 2.0;
-    ui.scope(|ui| {
+    let response = ui.scope(|ui| {
         // Menus strip borders from their widgets; an input keeps its own.
         ui.visuals_mut().widgets.inactive.bg_stroke = Stroke::new(1.0, colors.border_strong);
         ui.add(
             TextEdit::singleline(text)
+                .password(secret)
                 .hint_text(RichText::new(hint).color(colors.muted))
                 .desired_width(width)
                 .min_size(vec2(0.0, height))
@@ -413,8 +437,9 @@ pub(crate) fn field(ui: &mut Ui, text: &mut String, hint: &str, width: f32) -> R
                 .align(egui::Align2::LEFT_CENTER)
                 .font(FontId::proportional(TEXT_SMALL + 0.5)),
         )
-    })
-    .inner
+    });
+    name(ui, &response.inner, hint);
+    response.inner
 }
 
 /// True when Enter was pressed in a single-line input this frame.
@@ -593,8 +618,9 @@ pub(crate) fn inset(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui)) {
 }
 
 /// A drop-down with the same chevron as the rest of the app.
-pub(crate) fn combo(salt: &str) -> egui::ComboBox<'static> {
-    egui::ComboBox::from_id_salt(salt).icon(|ui, rect, visuals, _open| {
+/// `label` says what is chosen, for people who cannot see where it stands.
+pub(crate) fn combo(salt: &str, label: &'static str) -> Combo {
+    let inner = egui::ComboBox::from_id_salt(salt).icon(|ui, rect, visuals, _open| {
         icons::paint_centered(
             ui.painter(),
             Icon::ChevronDown,
@@ -602,7 +628,40 @@ pub(crate) fn combo(salt: &str) -> egui::ComboBox<'static> {
             14.0,
             visuals.fg_stroke.color,
         );
-    })
+    });
+    Combo { inner, label }
+}
+
+pub(crate) struct Combo {
+    inner: egui::ComboBox<'static>,
+    label: &'static str,
+}
+
+impl Combo {
+    pub fn width(mut self, width: f32) -> Self {
+        self.inner = self.inner.width(width);
+        self
+    }
+
+    pub fn height(mut self, height: f32) -> Self {
+        self.inner = self.inner.height(height);
+        self
+    }
+
+    pub fn selected_text(mut self, text: impl Into<egui::WidgetText>) -> Self {
+        self.inner = self.inner.selected_text(text);
+        self
+    }
+
+    pub fn show_ui<R>(
+        self,
+        ui: &mut Ui,
+        choices: impl FnOnce(&mut Ui) -> R,
+    ) -> egui::InnerResponse<Option<R>> {
+        let shown = self.inner.show_ui(ui, choices);
+        name(ui, &shown.response, self.label);
+        shown
+    }
 }
 
 /// A titled group inside a panel, separated by space rather than a box.

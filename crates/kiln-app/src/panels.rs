@@ -95,9 +95,14 @@ impl KilnApp {
                         },
                     );
                     ui.add_space(SPACE_XS);
-                    if text_button(ui, "Rescan ports", ButtonKind::Secondary, true).clicked() {
-                        self.refresh_ports();
-                    }
+                    ui.horizontal_wrapped(|ui| {
+                        if text_button(ui, "Rescan ports", ButtonKind::Secondary, true).clicked() {
+                            self.refresh_ports();
+                        }
+                        if text_button(ui, "Guide me", ButtonKind::Secondary, true).clicked() {
+                            self.open_first_upload();
+                        }
+                    });
                 });
             });
     }
@@ -180,7 +185,7 @@ impl KilnApp {
                 }
                 if self.active_file.is_some() {
                     figure(ui, &colors, "UTF-8");
-                    figure(ui, &colors, if self.editor_crlf { "CRLF" } else { "LF" });
+                    figure(ui, &colors, self.editor_endings.label());
                     figure(
                         ui,
                         &colors,
@@ -252,7 +257,7 @@ fn number(ui: &mut Ui, label: &str, value: &mut f64, unit: &str, speed: f64) {
                 .color(colors.text_secondary),
         );
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.add_sized(
+            let response = ui.add_sized(
                 [88.0, ui.spacing().interact_size.y],
                 egui::DragValue::new(value)
                     .range(0.0..=10_000_000.0)
@@ -260,6 +265,7 @@ fn number(ui: &mut Ui, label: &str, value: &mut f64, unit: &str, speed: f64) {
                     .suffix(format!(" {unit}"))
                     .speed(speed),
             );
+            crate::components::name(ui, &response, label);
         });
     });
 }
@@ -404,12 +410,18 @@ impl Instruments {
                 }
             });
             ui.collapsing("UART transfer time", |ui| {
-                ui.add(
+                crate::components::number(
+                    ui,
+                    "Serial speed",
                     egui::DragValue::new(&mut self.baud)
                         .range(1..=4000000)
                         .suffix(" baud"),
                 );
-                ui.add(egui::DragValue::new(&mut self.bytes).suffix(" bytes"));
+                crate::components::number(
+                    ui,
+                    "Number of bytes",
+                    egui::DragValue::new(&mut self.bytes).suffix(" bytes"),
+                );
                 result(
                     ui,
                     "8N1",
@@ -417,7 +429,11 @@ impl Instruments {
                 );
             });
             ui.collapsing("Number converter", |ui| {
-                ui.add(egui::DragValue::new(&mut self.integer));
+                crate::components::number(
+                    ui,
+                    "Number to convert",
+                    egui::DragValue::new(&mut self.integer),
+                );
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = SPACE_XS;
                     for v in [

@@ -1,6 +1,6 @@
 use crate::{
     app::{ConsoleTab, KilnApp},
-    components::{text_button, ButtonKind},
+    components::{field, text_button, ButtonKind},
     studio::heading,
     theme::palette,
 };
@@ -232,14 +232,15 @@ impl KilnApp {
             }
         });
         ui.horizontal_wrapped(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut self.studio.profile_name).desired_width(140.));
+            field(ui, &mut self.studio.profile_name, "Profile name", 140.0);
             let name = self.studio.profile_name.trim().to_owned();
-            if ui
-                .add_enabled(
-                    idle && !name.is_empty() && self.current_target().is_ok(),
-                    egui::Button::new("Save current settings"),
-                )
-                .clicked()
+            if text_button(
+                ui,
+                "Save current settings",
+                ButtonKind::Secondary,
+                idle && !name.is_empty() && self.current_target().is_ok(),
+            )
+            .clicked()
             {
                 let p = self.profile();
                 self.studio.cfg.profiles.insert(name.clone(), p);
@@ -282,7 +283,11 @@ impl KilnApp {
                 ("RAM", &mut self.builds.ram),
             ] {
                 ui.label(n);
-                ui.add(egui::DragValue::new(b).speed(100.));
+                crate::components::number(
+                    ui,
+                    &format!("{n} limit in bytes"),
+                    egui::DragValue::new(b).speed(100.),
+                );
             }
         });
         self.budget_ui(ui);
@@ -295,18 +300,15 @@ impl KilnApp {
                     }
                 }
             }
-            ui.add(
-                egui::TextEdit::singleline(&mut self.builds.extra)
-                    .desired_width(180.)
-                    .hint_text("FQBN or environment"),
-            );
+            field(ui, &mut self.builds.extra, "FQBN or environment", 180.0);
             let id = self.builds.extra.trim().to_string();
-            if ui
-                .add_enabled(
-                    !id.is_empty() && !self.studio.cfg.matrix.contains(&id),
-                    egui::Button::new("Add"),
-                )
-                .clicked()
+            if text_button(
+                ui,
+                "Add",
+                ButtonKind::Secondary,
+                !id.is_empty() && !self.studio.cfg.matrix.contains(&id),
+            )
+            .clicked()
             {
                 self.studio.cfg.matrix.push(id);
                 self.builds.extra.clear();
@@ -440,7 +442,7 @@ impl KilnApp {
         }
         ui.horizontal_wrapped(|ui| {
             ui.label("Version");
-            ui.add(egui::TextEdit::singleline(&mut self.studio.version).desired_width(100.));
+            field(ui, &mut self.studio.version, "Release version", 100.0);
             if text_button(ui, "Archive in project", ButtonKind::Secondary, true)
                 .on_hover_text("Save under .kiln and fill in the inspection path")
                 .clicked()

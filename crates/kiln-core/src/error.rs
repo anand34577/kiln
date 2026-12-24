@@ -3,7 +3,7 @@ use thiserror::Error;
 /// Errors produced by core services.
 #[derive(Debug, Error)]
 pub enum CoreError {
-    #[error("I/O error: {0}")]
+    #[error("{}", crate::text::plain_io(.0))]
     Io(#[from] std::io::Error),
     #[error("configuration error: {0}")]
     Config(String),

@@ -6,6 +6,13 @@ import unittest
 import docs
 
 
+class VersionTest(unittest.TestCase):
+    def test_an_old_version_is_reported(self):
+        text = "Kiln 0.4 and kiln-0.8.1-linux and | 0.8.x | Yes |, not 0.3.0 alone"
+        self.assertEqual(docs.old_versions(text, "0.8.1"), ["0.4"])
+        self.assertEqual(docs.old_versions("Kiln 0.8", "0.80.1"), ["0.8"])
+
+
 class ConvertTest(unittest.TestCase):
     def render(self, text, source=Path("docs/example.md"), for_wiki=False):
         return docs.render(text, source, for_wiki)

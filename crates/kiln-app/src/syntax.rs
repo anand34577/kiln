@@ -5,11 +5,7 @@ use egui::{
 
 use std::path::Path;
 
-use kiln_core::Theme;
-
 use crate::theme::SyntaxColors;
-
-const MAX_HIGHLIGHT_BYTES: usize = 180_000;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) enum Language {
@@ -30,43 +26,6 @@ impl Language {
             "txt" | "md" | "json" | "csv" | "yml" | "yaml" => Self::Plain,
             _ => Self::Cpp,
         }
-    }
-}
-
-/// The last highlighted document. Colouring a large file takes longer than a
-/// frame should, and most frames draw the same text again.
-#[derive(Default)]
-pub(crate) struct Cache {
-    key: Option<(FontId, Theme, Language)>,
-    job: LayoutJob,
-}
-
-impl Cache {
-    pub(crate) fn job(
-        &mut self,
-        text: &str,
-        font: &FontId,
-        theme: Theme,
-        language: Language,
-        colors: SyntaxColors,
-    ) -> LayoutJob {
-        let key = Some((font.clone(), theme, language));
-        if self.key != key || self.job.text != text {
-            self.job = if text.len() > MAX_HIGHLIGHT_BYTES {
-                LayoutJob::simple(text.to_owned(), font.clone(), colors.text, f32::INFINITY)
-            } else {
-                match language {
-                    Language::Cpp => highlight_cpp(text, font.clone(), colors),
-                    Language::Ini => highlight_ini(text, font.clone(), colors),
-                    Language::Plain => {
-                        LayoutJob::simple(text.to_owned(), font.clone(), colors.text, f32::INFINITY)
-                    }
-                }
-            };
-            self.job.wrap.max_width = f32::INFINITY;
-            self.key = key;
-        }
-        self.job.clone()
     }
 }
 
@@ -164,34 +123,40 @@ const BUILTINS: &[&str] = &[
 ];
 
 /// Sections, keys and comments of a file such as `platformio.ini`.
-fn highlight_ini(text: &str, font: FontId, colors: SyntaxColors) -> LayoutJob {
+pub(crate) fn highlight_ini(text: &str, font: &FontId, colors: SyntaxColors) -> LayoutJob {
     let mut job = LayoutJob::default();
     for line in text.split_inclusive('\n') {
         let content = line.trim_start();
         if content.starts_with([';', '#']) {
-            append(&mut job, line, colors.comment, &font);
+            append(&mut job, line, colors.comment, font);
         } else if content.starts_with('[') {
-            append(&mut job, line, colors.keyword, &font);
+            append(&mut job, line, colors.keyword, font);
         } else {
             // A trailing comment needs a space before it, as in the CLI.
             let (value, comment) = line.split_at(line.find(" ;").unwrap_or(line.len()));
             match value.split_once('=') {
                 Some((key, rest)) => {
-                    append(&mut job, key, colors.type_name, &font);
-                    append(&mut job, "=", colors.punctuation, &font);
-                    append(&mut job, rest, colors.string, &font);
+                    append(&mut job, key, colors.type_name, font);
+                    append(&mut job, "=", colors.punctuation, font);
+                    append(&mut job, rest, colors.string, font);
                 }
-                None => append(&mut job, value, colors.string, &font),
+                None => append(&mut job, value, colors.string, font),
             }
-            append(&mut job, comment, colors.comment, &font);
+            append(&mut job, comment, colors.comment, font);
         }
     }
     job
 }
 
-fn highlight_cpp(text: &str, font: FontId, colors: SyntaxColors) -> LayoutJob {
+/// Colour code. `block_comment` says whether it starts inside a comment, and
+/// then whether it ends in one.
+pub(crate) fn highlight_cpp(
+    text: &str,
+    font: &FontId,
+    colors: SyntaxColors,
+    block_comment: &mut bool,
+) -> LayoutJob {
     let mut job = LayoutJob::default();
-    let mut block_comment = false;
     let mut line_start = true;
 
     for segment in text.split_inclusive('\n') {
@@ -199,14 +164,14 @@ fn highlight_cpp(text: &str, font: FontId, colors: SyntaxColors) -> LayoutJob {
         let mut index = 0;
         let mut first_non_space = None;
         while index < line.len() {
-            if block_comment {
+            if *block_comment {
                 if let Some(end) = line[index..].find("*/") {
                     let end = index + end + 2;
-                    append(&mut job, &line[index..end], colors.comment, &font);
+                    append(&mut job, &line[index..end], colors.comment, font);
                     index = end;
-                    block_comment = false;
+                    *block_comment = false;
                 } else {
-                    append(&mut job, &line[index..], colors.comment, &font);
+                    append(&mut job, &line[index..], colors.comment, font);
                     index = line.len();
                 }
                 continue;
@@ -220,24 +185,24 @@ fn highlight_cpp(text: &str, font: FontId, colors: SyntaxColors) -> LayoutJob {
             }
 
             if line[index..].starts_with("//") {
-                append(&mut job, &line[index..], colors.comment, &font);
+                append(&mut job, &line[index..], colors.comment, font);
                 break;
             }
             if line[index..].starts_with("/*") {
-                block_comment = true;
-                append(&mut job, "/*", colors.comment, &font);
+                *block_comment = true;
+                append(&mut job, "/*", colors.comment, font);
                 index += 2;
                 continue;
             }
             if character == '"' || character == '\'' {
                 let end = quoted_end(line, index, character);
-                append(&mut job, &line[index..end], colors.string, &font);
+                append(&mut job, &line[index..end], colors.string, font);
                 index = end;
                 continue;
             }
             if character.is_whitespace() {
                 let end = scan_while(line, index, char::is_whitespace);
-                append(&mut job, &line[index..end], colors.text, &font);
+                append(&mut job, &line[index..end], colors.text, font);
                 index = end;
                 continue;
             }
@@ -245,13 +210,13 @@ fn highlight_cpp(text: &str, font: FontId, colors: SyntaxColors) -> LayoutJob {
                 let end = scan_while(line, index + 1, |value| {
                     value.is_alphanumeric() || value == '_'
                 });
-                append(&mut job, &line[index..end], colors.preprocessor, &font);
+                append(&mut job, &line[index..end], colors.preprocessor, font);
                 let included = &line[index..end] == "#include";
                 index = end;
                 line_start = false;
                 // `<Arduino.h>` is a file name, not a comparison.
                 if let Some(close) = line[index..].find('>').filter(|_| included) {
-                    append(&mut job, &line[index..=index + close], colors.string, &font);
+                    append(&mut job, &line[index..=index + close], colors.string, font);
                     index += close + 1;
                 }
                 continue;
@@ -260,7 +225,7 @@ fn highlight_cpp(text: &str, font: FontId, colors: SyntaxColors) -> LayoutJob {
                 let end = scan_while(line, index, |value| {
                     value.is_ascii_alphanumeric() || matches!(value, '.' | 'x' | 'X' | '_')
                 });
-                append(&mut job, &line[index..end], colors.number, &font);
+                append(&mut job, &line[index..end], colors.number, font);
                 index = end;
                 line_start = false;
                 continue;
@@ -284,7 +249,7 @@ fn highlight_cpp(text: &str, font: FontId, colors: SyntaxColors) -> LayoutJob {
                 } else {
                     colors.text
                 };
-                append(&mut job, token, color, &font);
+                append(&mut job, token, color, font);
                 index = end;
                 line_start = false;
                 continue;
@@ -292,13 +257,13 @@ fn highlight_cpp(text: &str, font: FontId, colors: SyntaxColors) -> LayoutJob {
 
             // One character at a time, so `;//` ends in a comment.
             let end = index + character.len_utf8();
-            append(&mut job, &line[index..end], colors.punctuation, &font);
+            append(&mut job, &line[index..end], colors.punctuation, font);
             index = end;
             line_start = false;
         }
 
         if segment.ends_with('\n') {
-            append(&mut job, "\n", colors.text, &font);
+            append(&mut job, "\n", colors.text, font);
             line_start = true;
         }
     }
@@ -359,7 +324,12 @@ mod tests {
     #[test]
     fn highlighting_preserves_every_byte() {
         let source = "#include <Arduino.h>\n// blink 🦀\nvoid setup() { pinMode(13, OUTPUT); }\nString label = \"héllo\";\n/* block\ncomment */\n";
-        let job = highlight_cpp(source, FontId::monospace(13.0), syntax_colors(Theme::Dark));
+        let job = highlight_cpp(
+            source,
+            &FontId::monospace(13.0),
+            syntax_colors(Theme::Dark),
+            &mut false,
+        );
         assert_eq!(job.text, source);
         assert!(job.sections.len() > 4);
     }
@@ -379,8 +349,9 @@ mod tests {
         let colors = syntax_colors(Theme::Dark);
         let job = highlight_cpp(
             "foo();//note\n/*/ x */ int",
-            FontId::monospace(13.0),
+            &FontId::monospace(13.0),
             colors,
+            &mut false,
         );
         assert_eq!(colour_of(&job, "note"), colors.comment);
         assert_eq!(colour_of(&job, "x"), colors.comment);
@@ -391,7 +362,7 @@ mod tests {
     fn ini_files_keep_their_bytes_and_colour_sections() {
         let colors = syntax_colors(Theme::Dark);
         let source = "; note\n[env:uno]\nboard = uno ; mega\n  -D X\n";
-        let job = highlight_ini(source, FontId::monospace(13.0), colors);
+        let job = highlight_ini(source, &FontId::monospace(13.0), colors);
         assert_eq!(job.text, source);
         assert_eq!(colour_of(&job, "[env"), colors.keyword);
         assert_eq!(colour_of(&job, "; mega"), colors.comment);

@@ -1,6 +1,7 @@
 use std::{
     collections::BTreeMap,
     fs,
+    io::ErrorKind,
     path::{Path, PathBuf},
 };
 
@@ -33,6 +34,10 @@ pub struct Document {
     rope: Rope,
     saved_text: String,
     from_disk: bool,
+    /// Kept beside the text, because it is asked for on every frame.
+    dirty: bool,
+    /// The file was not UTF-8 when it was read. Saving makes it UTF-8.
+    legacy: bool,
     undo: Vec<String>,
     redo: Vec<String>,
     last_origin: Option<EditOrigin>,
@@ -42,9 +47,10 @@ pub struct Document {
 
 impl Document {
     pub fn open(path: PathBuf) -> Result<Self> {
-        let text = fs::read_to_string(&path)?;
+        let (text, legacy) = read_text(&path)?;
         let mut document = Self::from_text(path, text);
         document.from_disk = true;
+        document.legacy = legacy;
         Ok(document)
     }
 
@@ -54,6 +60,8 @@ impl Document {
             rope: Rope::from_str(&text),
             saved_text: text,
             from_disk: false,
+            dirty: false,
+            legacy: false,
             undo: Vec::new(),
             redo: Vec::new(),
             last_origin: None,
@@ -70,7 +78,16 @@ impl Document {
     }
 
     pub fn is_dirty(&self) -> bool {
-        self.rope != self.saved_text.as_str()
+        self.dirty
+    }
+
+    /// Whether the file was in an older encoding than UTF-8.
+    pub fn is_legacy(&self) -> bool {
+        self.legacy
+    }
+
+    fn mark(&mut self) {
+        self.dirty = self.rope != self.saved_text.as_str();
     }
 
     pub fn last_origin(&self) -> Option<EditOrigin> {
@@ -95,6 +112,7 @@ impl Document {
         self.rope = rope;
         self.last_origin = Some(origin);
         self.typing = false;
+        self.mark();
     }
 
     pub fn replace_text(&mut self, text: String, origin: EditOrigin) -> bool {
@@ -107,6 +125,7 @@ impl Document {
         if typed && self.typing && !self.undo.is_empty() {
             self.rope = Rope::from_str(&text);
             self.redo.clear();
+            self.mark();
             return true;
         }
         self.replace_rope(Rope::from_str(&text), origin);
@@ -147,6 +166,7 @@ impl Document {
         self.redo.push(self.text());
         self.rope = Rope::from_str(&previous);
         self.typing = false;
+        self.mark();
         true
     }
 
@@ -157,6 +177,7 @@ impl Document {
         self.undo.push(self.text());
         self.rope = Rope::from_str(&next);
         self.typing = false;
+        self.mark();
         true
     }
 
@@ -166,32 +187,97 @@ impl Document {
         if !self.from_disk || self.is_dirty() {
             return false;
         }
-        match fs::read_to_string(&self.path) {
-            Ok(text) if text != self.saved_text => {
+        match read_text(&self.path) {
+            Ok((text, legacy)) if text != self.saved_text => {
                 self.replace_text(text.clone(), EditOrigin::External);
                 self.saved_text = text;
+                self.legacy = legacy;
+                self.mark();
                 true
             }
             _ => false,
         }
     }
 
-    pub fn save(&mut self) -> Result<()> {
-        let text = self.text();
-        if let Some(parent) = self.path.parent() {
-            fs::create_dir_all(parent)?;
+    /// Whether another program wrote something here that saving would replace.
+    /// A file that is gone is no conflict: saving brings it back.
+    pub fn conflicts(&self) -> Result<bool> {
+        let bytes = match fs::read(&self.path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(self.failed("read", &error)),
+        };
+        let disk = kiln_core::text::decode(&bytes);
+        Ok(if self.from_disk {
+            disk != self.saved_text
+        } else {
+            self.rope != disk.as_str()
+        })
+    }
+
+    fn failed(&self, action: &'static str, error: &std::io::Error) -> ProjectError {
+        ProjectError::File {
+            action,
+            file: self.name(),
+            reason: kiln_core::text::plain_io(error),
         }
-        if self.from_disk && fs::read_to_string(&self.path)? != self.saved_text {
-            return Err(ProjectError::InvalidEdit(format!(
-                "{} changed on disk. Copy your edits before reopening the file.",
-                self.path.display()
-            )));
-        }
-        kiln_core::atomic_write(&self.path, text.as_bytes())?;
-        self.from_disk = true;
+    }
+
+    fn name(&self) -> String {
+        let name = self.path.file_name().unwrap_or_default();
+        name.to_string_lossy().into_owned()
+    }
+
+    /// Replace the unsaved edits with what is on disk. Undo brings them back.
+    pub fn take_disk(&mut self) -> Result<()> {
+        let (text, legacy) = read_text(&self.path)?;
+        self.replace_text(text.clone(), EditOrigin::External);
         self.saved_text = text;
+        self.from_disk = true;
+        self.legacy = legacy;
+        self.mark();
         Ok(())
     }
+
+    pub fn save(&mut self) -> Result<()> {
+        if self.conflicts()? {
+            if !self.dirty {
+                // Nothing here to lose, so the newer version is simply shown.
+                return self.take_disk();
+            }
+            return Err(ProjectError::ChangedOnDisk(self.name()));
+        }
+        self.overwrite()
+    }
+
+    /// Save even over what another program wrote.
+    pub fn overwrite(&mut self) -> Result<()> {
+        let text = self.text();
+        self.path
+            .parent()
+            .map_or(Ok(()), fs::create_dir_all)
+            .and_then(|()| kiln_core::write_project_file(&self.path, text.as_bytes()))
+            .map_err(|error| self.failed("save", &error))?;
+        self.from_disk = true;
+        self.saved_text = text;
+        self.legacy = false;
+        self.mark();
+        Ok(())
+    }
+}
+
+/// Read a text file, and say whether it was in an older encoding than UTF-8.
+/// Files with zero bytes are not text.
+pub fn read_text(path: &Path) -> Result<(String, bool)> {
+    let bytes = fs::read(path)?;
+    if bytes.contains(&0) {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        return Err(ProjectError::NotText(name.into_owned()));
+    }
+    Ok(match String::from_utf8(bytes) {
+        Ok(text) => (text, false),
+        Err(error) => (kiln_core::text::decode(error.as_bytes()), true),
+    })
 }
 
 /// Whether `after` is `before` with one letter, digit or underscore added.
@@ -226,6 +312,27 @@ impl EditorService {
         Ok(())
     }
 
+    /// Bring back text that was never saved and whose file is gone. It stays
+    /// unsaved, so nothing appears in the project until the user saves it.
+    pub fn restore_missing(
+        &mut self,
+        project: &Project,
+        relative: &Path,
+        text: &str,
+    ) -> Result<()> {
+        if project.guard(relative) == crate::Guard::Protected {
+            return Err(ProjectError::Protected(relative.display().to_string()));
+        }
+        let path = project.resolve(relative)?;
+        let mut document = Document::from_text(path, String::new());
+        document.replace_text(text.to_owned(), EditOrigin::User);
+        document.undo.clear();
+        self.documents
+            .entry(relative.to_path_buf())
+            .or_insert(document);
+        Ok(())
+    }
+
     pub fn close(&mut self, relative: impl AsRef<Path>) {
         self.documents.remove(relative.as_ref());
     }
@@ -244,6 +351,12 @@ impl EditorService {
             .is_some_and(Document::is_dirty)
     }
 
+    pub fn is_legacy(&self, relative: impl AsRef<Path>) -> bool {
+        self.documents
+            .get(relative.as_ref())
+            .is_some_and(Document::is_legacy)
+    }
+
     pub fn last_origin(&self, relative: impl AsRef<Path>) -> Option<EditOrigin> {
         self.documents
             .get(relative.as_ref())
@@ -259,6 +372,18 @@ impl EditorService {
         Ok(self
             .document_mut(relative.as_ref())?
             .replace_text(text, origin))
+    }
+
+    /// Take text from the editor, which works in `\n` line endings.
+    pub fn apply_editor_text(
+        &mut self,
+        relative: impl AsRef<Path>,
+        text: String,
+        origin: EditOrigin,
+    ) -> Result<bool> {
+        let document = self.document_mut(relative.as_ref())?;
+        let text = crate::endings::restore(&document.text(), text);
+        Ok(document.replace_text(text, origin))
     }
 
     pub fn apply_edit(
@@ -283,17 +408,43 @@ impl EditorService {
         self.document_mut(relative.as_ref())?.save()
     }
 
+    pub fn overwrite(&mut self, relative: impl AsRef<Path>) -> Result<()> {
+        self.document_mut(relative.as_ref())?.overwrite()
+    }
+
+    pub fn take_disk(&mut self, relative: impl AsRef<Path>) -> Result<()> {
+        self.document_mut(relative.as_ref())?.take_disk()
+    }
+
+    /// The first file with unsaved edits that another program changed too.
+    pub fn conflict(&self) -> Option<PathBuf> {
+        self.documents
+            .iter()
+            .find(|(_, document)| document.is_dirty() && document.conflicts().unwrap_or(false))
+            .map(|(path, _)| path.clone())
+    }
+
     pub fn has_changes(&self) -> bool {
         self.documents.values().any(Document::is_dirty)
     }
 
+    /// Save every file that can be saved, then say which could not.
     pub fn save_all(&mut self) -> Result<()> {
+        let mut failed = Vec::new();
         for document in self.documents.values_mut() {
             if document.is_dirty() {
-                document.save()?;
+                failed.extend(document.save().err());
             }
         }
-        Ok(())
+        if failed.len() > 1 {
+            let reasons: Vec<_> = failed.iter().map(ToString::to_string).collect();
+            return Err(ProjectError::InvalidEdit(format!(
+                "{} files were not saved. {}",
+                failed.len(),
+                reasons.join(" ")
+            )));
+        }
+        failed.pop().map_or(Ok(()), Err)
     }
 
     /// Reload open files that another program changed, and say which.
@@ -338,6 +489,81 @@ mod tests {
         assert_eq!(document.text(), "mine");
         assert!(document.save().is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), "three");
+    }
+
+    #[test]
+    fn a_file_deleted_outside_is_saved_again() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("sub/a.h");
+        fs::create_dir(directory.path().join("sub")).unwrap();
+        fs::write(&path, "one").unwrap();
+        let mut document = Document::open(path.clone()).unwrap();
+        document.replace_text("mine".into(), EditOrigin::User);
+        fs::remove_dir_all(directory.path().join("sub")).unwrap();
+        document.save().unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "mine");
+        assert!(!document.is_dirty());
+    }
+
+    #[test]
+    fn a_conflict_is_settled_either_way() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("a.h");
+        fs::write(&path, "one").unwrap();
+        let mut document = Document::open(path.clone()).unwrap();
+        document.replace_text("mine".into(), EditOrigin::User);
+        fs::write(&path, "theirs").unwrap();
+        assert!(matches!(
+            document.save(),
+            Err(ProjectError::ChangedOnDisk(name)) if name == "a.h"
+        ));
+        document.take_disk().unwrap();
+        assert_eq!(
+            (document.text().as_str(), document.is_dirty()),
+            ("theirs", false)
+        );
+        assert!(document.undo() && document.is_dirty());
+        fs::write(&path, "again").unwrap();
+        document.overwrite().unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "mine");
+    }
+
+    #[test]
+    fn one_failure_does_not_keep_other_files_from_being_saved() {
+        let directory = tempfile::tempdir().unwrap();
+        let project = Project::create_arduino(directory.path(), "Blink").unwrap();
+        let mut editors = EditorService::default();
+        for name in ["a.h", "b.h", "c.h"] {
+            project.create_file(name, "old").unwrap();
+            editors.open(&project, name).unwrap();
+            let edited = editors.apply_text(name, "new".into(), EditOrigin::User);
+            assert!(edited.unwrap());
+        }
+        project.write_file("a.h", "theirs").unwrap();
+        let error = editors.save_all().unwrap_err().to_string();
+        assert!(error.starts_with("a.h was changed"), "{error}");
+        assert_eq!(editors.conflict(), Some("a.h".into()));
+        assert_eq!(project.read_file("b.h").unwrap(), "new");
+        assert_eq!(project.read_file("c.h").unwrap(), "new");
+    }
+
+    #[test]
+    fn an_older_encoding_opens_and_is_saved_as_utf8() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("old.h");
+        fs::write(&path, b"// 25\xb0C\n").unwrap();
+        let mut document = Document::open(path.clone()).unwrap();
+        assert!(document.is_legacy() && !document.is_dirty());
+        assert_eq!(document.text(), "// 25°C\n");
+        document.replace_text("// 26°C\n".into(), EditOrigin::User);
+        document.save().unwrap();
+        assert!(!document.is_legacy());
+        assert_eq!(fs::read(&path).unwrap(), "// 26°C\n".as_bytes());
+        fs::write(&path, b"\x7fELF\0\0").unwrap();
+        assert!(matches!(
+            Document::open(path),
+            Err(ProjectError::NotText(_))
+        ));
     }
 
     #[test]

@@ -1,17 +1,17 @@
 pub const EXAMPLES: &[(&str, &str, &str)] = &[
     (
         "Blink",
-        "Onboard LED + serial plot",
+        "Blink the built-in LED. Board only.",
         include_str!("../../../examples/Blink/Blink.ino"),
     ),
     (
         "ESP32Info",
-        "Report the ESP32 model, memory and CPU speed at 115200 baud",
+        "Print chip details. Needs an ESP32.",
         include_str!("../../../examples/ESP32Info/ESP32Info.ino"),
     ),
     (
         "Heartbeat",
-        "Two tasks without delay()",
+        "Two jobs without delay(). Board only.",
         r#"unsigned long lastBlink = 0, lastReport = 0;
 bool on = false;
 
@@ -37,7 +37,7 @@ void loop() {
     ),
     (
         "AnalogPlot",
-        "Read A0 and plot a moving average",
+        "Plot a sensor on A0.",
         r#"void setup() {
   Serial.begin(115200);
 }
@@ -56,7 +56,7 @@ void loop() {
     ),
     (
         "Button",
-        "Read a button between pin 2 and ground",
+        "Read a button: pin 2 to ground.",
         r#"void setup() {
   pinMode(2, INPUT_PULLUP);
   pinMode(LED_BUILTIN, OUTPUT);
@@ -73,7 +73,7 @@ void loop() {
     ),
     (
         "SerialControl",
-        "Send 1 or 0 to control the onboard LED",
+        "Type 1 or 0 to switch the LED.",
         r#"void setup() {
   pinMode(LED_BUILTIN, OUTPUT);
   Serial.begin(115200);
@@ -91,7 +91,7 @@ void loop() {
     ),
     (
         "I2CScan",
-        "Find I²C peripheral addresses with Wire",
+        "Find the address of an I²C part.",
         r#"#include <Wire.h>
 
 void setup() {
@@ -114,7 +114,7 @@ void loop() {
     ),
     (
         "JsonSensor",
-        "Send a JSON reading from A0 with ArduinoJson",
+        "JSON readings. Needs ArduinoJson.",
         r#"#include <ArduinoJson.h>
 
 void setup() {
@@ -133,7 +133,7 @@ void loop() {
     ),
     (
         "RobotRange",
-        "Robotics · sample an analog distance sensor on A0 without driving motors",
+        "Distance from a sensor on A0.",
         r#"void setup() {
   Serial.begin(115200);
 }
@@ -147,7 +147,7 @@ void loop() {
     ),
     (
         "DisplayCounter",
-        "Display · HD44780 16x2 LCD with LiquidCrystal",
+        "Count on a 16x2 LCD (HD44780).",
         r#"#include <LiquidCrystal.h>
 LiquidCrystal lcd(12, 11, 5, 4, 3, 2);
 void setup() {
@@ -164,7 +164,7 @@ void loop() {
     ),
     (
         "ESP32Network",
-        "IoT · ESP32 Wi-Fi network count without credentials",
+        "Count Wi-Fi networks. Needs an ESP32.",
         r#"#include <WiFi.h>
 void setup() {
   Serial.begin(115200);
@@ -181,7 +181,7 @@ void loop() {
     ),
     (
         "MicroPython",
-        "MicroPython · send a heartbeat over the REPL",
+        "Print from Python. Needs MicroPython.",
         r#"import time
 
 while True:

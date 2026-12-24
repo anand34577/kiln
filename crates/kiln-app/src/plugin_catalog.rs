@@ -43,9 +43,10 @@ pub(crate) fn starter_catalog() -> Vec<Listing> {
 }
 
 fn secure(url: &Url) -> bool {
-    url.scheme() == "https"
-        && url.username().is_empty()
-        && url.password().is_none()
+    // Stricter than for updates: other people's code only comes from a public
+    // address, never from this computer or its network.
+    crate::updates::secure(url.as_str()).is_ok()
+        && url.scheme() == "https"
         && url.domain().is_some_and(|domain| {
             domain.trim_end_matches('.').contains('.')
                 && !domain.trim_end_matches('.').ends_with(".localhost")

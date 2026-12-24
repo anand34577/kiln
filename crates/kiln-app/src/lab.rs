@@ -1,6 +1,6 @@
 use crate::{
     app::{ConsoleTab, KilnApp},
-    components::{text_button, ButtonKind},
+    components::{field, text_button, ButtonKind},
     studio::heading,
     theme::palette,
 };
@@ -58,7 +58,9 @@ impl Power {
                     ("Usable capacity", &mut self.usable, " %"),
                 ] {
                     ui.label(label);
-                    ui.add(
+                    crate::components::number(
+                        ui,
+                        label,
                         DragValue::new(v)
                             .range(0.0..=if unit == " %" { 100. } else { 1e8 })
                             .max_decimals(6)
@@ -334,12 +336,11 @@ impl KilnApp {
         let l = &mut self.studio.lab;
         ui.horizontal_wrapped(|ui| {
             ui.label("Stop recording on");
-            ui.add_enabled(
-                l.file.is_none(),
-                egui::TextEdit::singleline(&mut l.trigger)
-                    .char_limit(128)
-                    .hint_text("Optional literal text"),
-            );
+            ui.add_enabled_ui(l.file.is_none(), |ui| {
+                field(ui, &mut l.trigger, "Text that ends the recording", 220.0)
+            });
+            let end = l.trigger.floor_char_boundary(128);
+            l.trigger.truncate(end);
             if l.triggered {
                 ui.label("Trigger matched · recording saved");
             }
@@ -357,10 +358,7 @@ impl KilnApp {
                 if text_button(ui, "Stop recording", ButtonKind::Secondary, true).clicked() {
                     l.file = None;
                 }
-            } else if ui
-                .add_enabled(live, egui::Button::new("Record A…"))
-                .clicked()
-            {
+            } else if text_button(ui, "Record A…", ButtonKind::Secondary, live).clicked() {
                 if let Some(p) = rfd::FileDialog::new()
                     .set_file_name("capture.krec")
                     .save_file()
@@ -406,7 +404,9 @@ impl KilnApp {
                     l.play = None;
                 }
             } else {
-                ui.add(
+                crate::components::number(
+                    ui,
+                    "Replay speed",
                     DragValue::new(&mut l.speed)
                         .range(0.1..=16.)
                         .speed(0.1)
@@ -438,12 +438,14 @@ impl KilnApp {
             }
             ui.checkbox(&mut l.freeze, "Freeze");
         });
-        ui.add(
-            egui::TextEdit::singleline(&mut l.hex)
-                .hint_text("Optional frame · 01 03 00 00 00 0A C5 CD"),
+        field(
+            ui,
+            &mut l.hex,
+            "Optional frame · 01 03 00 00 00 0A C5 CD",
+            f32::INFINITY,
         );
         if l.mode == 3 {
-            ui.add(egui::TextEdit::singleline(&mut l.layout).hint_text("id:u8 temperature:i16le"));
+            field(ui, &mut l.layout, "id:u8 temperature:i16le", f32::INFINITY);
             ui.weak("Types   u8   u16le   u16be   i16le   u32le   f32le");
         }
         let manual = !l.hex.trim().is_empty();
@@ -509,9 +511,11 @@ impl KilnApp {
             ui.label("No header map for this target. Select a supported board such as Uno, Nano or Mega.");
             return;
         };
-        ui.add(
-            egui::TextEdit::singleline(&mut self.studio.component)
-                .hint_text("Signal name, e.g. Pump relay IN"),
+        field(
+            ui,
+            &mut self.studio.component,
+            "Signal name, e.g. Pump relay IN",
+            f32::INFINITY,
         );
         let report = &self.insight.pins;
         let wires = self.studio.cfg.wires.entry(id).or_default();

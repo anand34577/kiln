@@ -16,8 +16,8 @@ Written from the point of view of someone who spends the whole day in it.
 | Errors while typing, real completion, go to definition, formatting | Done, with clangd installed |
 | See why the code misbehaves: breakpoints, variables, a board without a board | Done for AVR; other chips need a GDB server |
 | Review every change the assistant makes, hunk by hunk | Done |
-| Git without leaving: stage, commit, branch, compare, gutter marks | Done; merge conflicts still need the terminal |
-| Line editing, matching brackets, go to line, replace in all files | Done; multiple cursors and folding are missing |
+| Git without leaving: stage, commit, branch, compare, gutter marks | Done; conflicts have Keep mine, Keep theirs and Keep both |
+| Line editing, matching brackets, go to line, replace in all files | Done, with several carets and folding |
 | Start from an example | Done for installed libraries |
 | Know that a long build ended | Done, through the taskbar |
 | Project reproducibility | Arduino profile pinning and PlatformIO environments. External libraries and unpinned platform versions can still drift. |
@@ -48,8 +48,8 @@ Written from the point of view of someone who spends the whole day in it.
 
 ### 3. Deeper editing
 
-- Incremental highlighting and virtual rendering for very large files, multiple cursors,
-  folding, rename through the language server, format on save.
+- Faster typing in very large files while a screen reader is active, and rename through the
+  language server.
 - Live view of serial variables and plots next to the code.
 
 ### 4. Debugging

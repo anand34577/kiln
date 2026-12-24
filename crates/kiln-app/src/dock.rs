@@ -86,7 +86,7 @@ impl KilnApp {
             (ConsoleTab::History, "History", None),
         ];
         if ui.available_width() < 920. {
-            egui::ComboBox::from_id_salt("dock-pages")
+            combo("dock-pages", "Panel")
                 .selected_text(tabs.iter().find(|t| t.0 == self.console_tab).unwrap().1)
                 .show_ui(ui, |ui| {
                     for (kind, label, _) in tabs {
@@ -225,9 +225,17 @@ impl KilnApp {
         if connect.clicked() {
             self.toggle_serial();
         }
+        let more = self.second.expanded || self.second.connected();
+        let tip = "Record to a file, or watch a second board";
+        if self.console_tab == ConsoleTab::Serial
+            && icon_button(ui, Icon::Boards, more, tip).clicked()
+            && !self.second.connected()
+        {
+            self.second.expanded = !self.second.expanded;
+        }
         ui.add_enabled_ui(!open, |ui| {
             let before = self.baud_rate;
-            combo("serial-baud")
+            combo("serial-baud", "Serial speed")
                 .width(96.0)
                 .selected_text(format!("{} baud", self.baud_rate))
                 .height(320.0)
@@ -412,7 +420,7 @@ impl KilnApp {
                         )
                         .clicked();
                         let before = self.line_ending;
-                        combo("serial-line-ending")
+                        combo("serial-line-ending", "Line ending")
                             .width(92.0)
                             .selected_text(self.line_ending.label())
                             .show_ui(ui, |ui| {

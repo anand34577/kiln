@@ -89,18 +89,26 @@ impl KilnApp {
                 &format!("Downloads from {}", url.split('/').nth(2).unwrap_or(url)),
             );
         }
-        if ui
-            .add_enabled(
-                !self.busy && !self.agent_busy && !self.packages.running,
-                egui::Button::new(format!("Install support · {core}")),
-            )
-            .clicked()
+        if text_button(
+            ui,
+            &format!("Install support · {core}"),
+            ButtonKind::Secondary,
+            !self.busy && !self.agent_busy && !self.packages.running,
+        )
+        .clicked()
         {
-            self.packages.open = true;
-            self.packages.catalog = Catalog::Boards;
+            self.install_board_support();
+        }
+    }
+    /// Get what the selected board needs. Opens the list, which shows progress.
+    pub(crate) fn install_board_support(&mut self) {
+        self.packages.open = true;
+        self.packages.catalog = Catalog::Boards;
+        if let Some(core) = kiln_build::catalog::core(&self.selected_board) {
             self.run_package_command(Operation::Install, core);
         }
     }
+
     pub(crate) fn open_packages(&mut self) {
         self.open_catalog(Catalog::Boards);
     }

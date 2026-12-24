@@ -504,7 +504,7 @@ impl KilnApp {
                     return;
                 }
                 ui.add_space(SPACE_MD);
-                ui.add(
+                let message = ui.add(
                     TextEdit::multiline(&mut self.git.message)
                         .hint_text(RichText::new("What changed, and why").color(colors.muted))
                         .desired_rows(2)
@@ -512,6 +512,7 @@ impl KilnApp {
                         .margin(Margin::symmetric(10, 6))
                         .font(FontId::proportional(TEXT_SMALL + 0.5)),
                 );
+                crate::components::name(ui, &message, "Commit message");
                 ui.add_space(SPACE_SM);
                 let everything = staged.is_empty();
                 let label = if everything {
@@ -669,7 +670,7 @@ impl KilnApp {
         let current = snapshot.status.branch.clone().unwrap_or_default();
         let mut chosen = None;
         ui.horizontal(|ui| {
-            combo("git-branch")
+            combo("git-branch", "Branch")
                 .width((ui.available_width() - 60.0).max(80.0))
                 .selected_text(if current.is_empty() {
                     "A single commit"

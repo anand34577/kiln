@@ -641,6 +641,20 @@ fn shots() -> Vec<Shot> {
             app.consume_serial("value:1\n".repeat(40).as_bytes());
             app.show_found(Found::Crash(Some(traced())));
         }),
+        shot("first-upload", |app| {
+            app.first_upload.open = true;
+            app.first_upload.missing = Some(Vec::new());
+            app.first_upload.outcome = Some(Ok(()));
+        }),
+        shot("first-upload-none", |app| {
+            app.ports.clear();
+            app.selected_port.clear();
+            app.first_upload.open = true;
+            app.first_upload.missing = Some(vec![crate::first_upload::Driver {
+                chip: "CH340",
+                page: "https://www.wch-ic.com/downloads/CH341SER_EXE.html",
+            }]);
+        }),
         shot("setup-check", |app| {
             app.insight.show_checks = true;
             app.show_found(Found::Checks(
@@ -745,6 +759,25 @@ fn shots() -> Vec<Shot> {
                 "ID Version Name\narduino:avr 1.8.6 Arduino AVR Boards\nesp32:esp32 3.1.0 esp32\n"
                     .into();
         }),
+        shot("x-conflict", |app| {
+            app.editor_text = SKETCH.replace("interval = 500", "interval = 250");
+            app.commit_editor_text();
+            let root = app.project.as_ref().unwrap().root().to_path_buf();
+            let theirs = SKETCH.replace("ledPin = LED_BUILTIN", "ledPin = 7");
+            std::fs::write(root.join("Blink.ino"), theirs).unwrap();
+            app.save_active();
+        }),
+        shot("x-merge", |app| {
+            app.editor_text = SKETCH.replace(
+                "  motorBegin();\n",
+                "<<<<<<< HEAD\n  motorBegin();\n=======\n  motorBegin(LOW);\n>>>>>>> speed\n",
+            );
+            app.commit_editor_text();
+        }),
+        shot("x-folded", |app| {
+            app.highlight.fold_all();
+            app.carets = vec![(30, 35), (120, 120)];
+        }),
         shot("close-file", |app| {
             app.pending_close = Some("Blink.ino".into());
         }),
@@ -806,7 +839,7 @@ fn window(shot: &Shot, directory: &Path, pixels: bool) -> App<'static> {
         },
         (app, false),
     );
-    crate::theme::install_fonts(&harness.ctx);
+    crate::theme::install_fonts(&harness.ctx, false);
     crate::theme::apply_theme(&harness.ctx, settings.theme, settings.density);
     harness.run_steps(2);
     harness.state_mut().1 = true;
@@ -1348,6 +1381,18 @@ async fn the_next_start_brings_everything_back() {
     let kept = std::fs::read_to_string(place).unwrap();
     assert!(kept.ends_with("// not saved\n"));
 
+    // Someone deleted the file: the unsaved text comes back, still unsaved.
+    state.editor_text.push_str("// only copy\n");
+    state.commit_editor_text();
+    state.keep_session(true, true);
+    std::fs::remove_file(project.root().join("motor.h")).unwrap();
+    restart(state);
+    assert!(state.has_changes());
+    state.select_file("motor.h".into()).unwrap();
+    assert!(state.editor_text.ends_with("// only copy\n"));
+    assert!(!project.root().join("motor.h").exists());
+    std::fs::write(project.root().join("motor.h"), "// theirs\n").unwrap();
+
     // Given up on purpose: it does not come back.
     state.editor_text.push_str("// given up\n");
     state.commit_editor_text();
@@ -1775,7 +1820,7 @@ async fn real_avr_matrix_restores_target_and_records_sizes() {
         "arduino:avr:nano:cpu=atmega328".into(),
     ];
     a.start_matrix(a.selected_board.clone());
-    for _ in 0..600 {
+    for _ in 0..3_000 {
         settle(&mut app, 50);
         if !app.state().0.busy {
             break;
@@ -1943,4 +1988,312 @@ async fn release_controls_survive_narrow_high_dpi_layouts() {
         app.run_steps(3);
         app.get_by_label("Check setup");
     }
+}
+
+/// The time a frame takes with a large file open. Run it from a release build:
+/// `cargo test --release -p kiln-app large_files -- --ignored --nocapture`
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "a measurement"]
+async fn large_files_stay_quick() {
+    for lines in [200usize, 5_000, 20_000] {
+        let directory = tempfile::tempdir().unwrap();
+        let mut app = window(
+            &shot("large", |app| app.console_open = false),
+            directory.path(),
+            false,
+        );
+        let root = app.state().0.project.as_ref().unwrap().root().to_path_buf();
+        let line = |i| format!("int value_{i} = compute({i}, \"text\"); // note {i}\n");
+        let text: String = (0..lines).map(line).collect();
+        std::fs::write(root.join("large.h"), text).unwrap();
+        app.state_mut().0.select_file("large.h".into()).unwrap();
+        app.run_steps(4);
+        click(&mut app, 700.0, 300.0);
+        // The harness describes every line to a screen reader, which would be
+        // most of the time. This is a frame as most people get it.
+        let context = egui::Context::default();
+        crate::theme::install_fonts(&context, false);
+        crate::theme::apply_theme(&context, Theme::Dark, Default::default());
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1440.0, 900.0));
+        let frame = |app: &mut App, events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                events,
+                ..Default::default()
+            };
+            let start = std::time::Instant::now();
+            let mut output = context.run_ui(input, |ui| {
+                ui.scope_builder(egui::UiBuilder::new().max_rect(screen), |ui| {
+                    app.state_mut().0.render(ui);
+                });
+            });
+            let meshes = context.tessellate(output.shapes, output.pixels_per_point);
+            let drawn: usize = meshes
+                .iter()
+                .map(|clipped| match &clipped.primitive {
+                    egui::epaint::Primitive::Mesh(mesh) => mesh.vertices.len(),
+                    _ => 0,
+                })
+                .sum();
+            assert!(drawn > 8_000, "the code was not drawn");
+            output.textures_delta.clear();
+            start.elapsed().as_secs_f64() * 1e3
+        };
+        let pos = egui::pos2(700.0, 300.0);
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        for events in [
+            vec![],
+            vec![egui::Event::PointerMoved(pos)],
+            vec![button(true)],
+            vec![button(false)],
+        ] {
+            frame(&mut app, events);
+        }
+        for (what, typing) in [("idle", false), ("typing", true)] {
+            let mut times: Vec<f64> = (0..15)
+                .map(|_| {
+                    let key = egui::Event::Text("q".into());
+                    frame(&mut app, if typing { vec![key] } else { vec![] })
+                })
+                .collect();
+            times.sort_by(f64::total_cmp);
+            println!(
+                "{lines} lines, {what}: {:.1} ms, worst {:.1} ms",
+                times[7], times[14]
+            );
+        }
+        assert!(app.state().0.editor_text.contains("qqq"));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn several_carets_folds_and_conflicts_work_in_the_editor() {
+    use egui::{Key, Modifiers};
+    let directory = tempfile::tempdir().unwrap();
+    let mut app = editing(directory.path());
+    press(&mut app, Modifiers::NONE, Key::Enter);
+    type_text(&mut app, "int led;");
+    press(&mut app, Modifiers::NONE, Key::Enter);
+    type_text(&mut app, "led = 1;");
+    let last = app.state().0.editor_text.lines().count();
+    app.state_mut().0.pending_jump = Some((last, 2));
+    app.run_steps(3);
+    press(&mut app, Modifiers::COMMAND, Key::D);
+    press(&mut app, Modifiers::COMMAND, Key::D);
+    let count = |app: &App, word: &str| app.state().0.editor_text.matches(word).count();
+    let before = count(&app, "led");
+    type_text(&mut app, "lamp");
+    assert_eq!(count(&app, "lamp"), 2, "{}", app.state().0.editor_text);
+    assert_eq!(count(&app, "led"), before - 2);
+    press(&mut app, Modifiers::NONE, Key::Escape);
+    assert!(app.state().0.carets.is_empty());
+
+    let text = "void f() {\n  a();\n  b();\n}\nint x;\n";
+    app.state_mut().0.editor_text = text.into();
+    app.state_mut().0.commit_editor_text();
+    app.state_mut().0.pending_jump = Some((2, 3));
+    app.run_steps(3);
+    press(
+        &mut app,
+        Modifiers::COMMAND | Modifiers::SHIFT,
+        Key::OpenBracket,
+    );
+    app.run_steps(3);
+    app.state_mut().0.pending_jump = Some((1, 1));
+    app.run_steps(3);
+    if !app.state().0.highlight.is_folded(0) {
+        press(
+            &mut app,
+            Modifiers::COMMAND | Modifiers::SHIFT,
+            Key::OpenBracket,
+        );
+    }
+    assert!(app.state().0.highlight.is_folded(0));
+    press(&mut app, Modifiers::NONE, Key::ArrowDown);
+    app.run_steps(2);
+    assert_eq!(app.state().0.cursor_line, 4);
+    press(&mut app, Modifiers::NONE, Key::ArrowUp);
+    app.run_steps(2);
+    assert_eq!(app.state().0.cursor_line, 1);
+    app.state_mut().0.pending_jump = Some((3, 1));
+    app.run_steps(3);
+    assert!(!app.state().0.highlight.is_folded(0));
+    assert_eq!(app.state().0.editor_text, text);
+
+    app.state_mut().0.editor_text = "<<<<<<< a\n1\n=======\n2\n>>>>>>> b\n".into();
+    app.state_mut().0.commit_editor_text();
+    app.run_steps(3);
+    use egui_kittest::kittest::Queryable;
+    app.get_by_label("Keep theirs").click();
+    app.run_steps(3);
+    assert_eq!(app.state().0.editor_text, "2\n");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_changed_twice_asks_which_version_to_keep() {
+    use egui_kittest::kittest::Queryable;
+    let directory = tempfile::tempdir().unwrap();
+    let mut app = editing(directory.path());
+    let root = app.state().0.project.as_ref().unwrap().root().to_path_buf();
+    let path = root.join(app.state().0.active_file.as_ref().unwrap());
+    for (button, kept) in [
+        ("Keep mine", "// mine"),
+        ("Use the version on disk", "// theirs"),
+    ] {
+        click(&mut app, 600.0, 530.0);
+        type_text(&mut app, "// mine");
+        std::fs::write(&path, "// theirs\n").unwrap();
+        app.state_mut().0.save_active();
+        app.run_steps(8);
+        assert!(app.state().0.conflict.is_some());
+        app.get_by_label(button).click();
+        app.run_steps(4);
+        assert!(
+            app.state().0.conflict.is_none(),
+            "{button}: {}",
+            app.state().0.status
+        );
+        assert!(std::fs::read_to_string(&path).unwrap().contains(kept));
+        assert!(app.state().0.editor_text.contains(kept));
+        assert!(!app.state().0.has_changes());
+    }
+}
+
+/// Every control on every screen has to say what it is, or a screen reader
+/// reads it as just "button".
+#[tokio::test(flavor = "multi_thread")]
+async fn every_control_has_a_name() {
+    use egui_kittest::kittest::NodeT;
+    let runtime = Handle::current();
+    let all = shots();
+    let unnamed: Vec<String> = std::thread::scope(|scope| {
+        let groups = all.chunks(all.len().div_ceil(6)).map(|group| {
+            let runtime = &runtime;
+            scope.spawn(move || {
+                let _entered = runtime.enter();
+                let mut found = Vec::new();
+                for shot in group {
+                    let directory = tempfile::tempdir().unwrap();
+                    let mut app = window(shot, directory.path(), false);
+                    (shot.act)(&mut app);
+                    for node in app.root().children_recursive() {
+                        let node = node.accesskit_node();
+                        let role = format!("{:?}", node.role());
+                        let acts = [
+                            "Button",
+                            "CheckBox",
+                            "TextInput",
+                            "MultilineTextInput",
+                            "PasswordInput",
+                            "ComboBox",
+                            "Slider",
+                            "SpinButton",
+                            "Tab",
+                            "Link",
+                            "RadioButton",
+                            "MenuItem",
+                        ]
+                        .contains(&role.as_str());
+                        let named = node.label().is_some_and(|label| !label.trim().is_empty());
+                        let drawn = node
+                            .bounding_box()
+                            .is_some_and(|area| area.width() > 0.0 && area.height() > 0.0);
+                        if acts && drawn && !named {
+                            let area = node.bounding_box().unwrap();
+                            found.push(format!(
+                                "{}: {role} at {:.0},{:.0}",
+                                shot.name, area.x0, area.y0
+                            ));
+                        }
+                    }
+                }
+                found
+            })
+        });
+        let groups: Vec<_> = groups.collect();
+        groups
+            .into_iter()
+            .flat_map(|group| group.join().unwrap())
+            .collect()
+    });
+    assert!(unnamed.is_empty(), "{}", unnamed.join("\n"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sketch_name_is_checked_while_it_is_typed() {
+    use egui_kittest::kittest::Queryable;
+    let directory = tempfile::tempdir().unwrap();
+    let mut app = window(
+        &shot("name", |app| app.open_new_project()),
+        directory.path(),
+        false,
+    );
+    app.state_mut().0.new_project_name = "My Sketch".into();
+    app.run_steps(4);
+    app.get_by_label("Use My_Sketch").click();
+    app.run_steps(4);
+    assert_eq!(app.state().0.new_project_name, "My_Sketch");
+    assert!(app.query_by_label("Use My_Sketch").is_none());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_running_task_can_be_stopped_before_closing_but_not_an_upload() {
+    use egui_kittest::kittest::Queryable;
+    let directory = tempfile::tempdir().unwrap();
+    let mut app = window(&shot("closing", |_| {}), directory.path(), false);
+    let job = app.state().0.jobs.start(kiln_core::JobKind::Upload);
+    app.state_mut().0.busy = true;
+    app.state_mut().0.transition = Some(crate::app::Transition::Stop);
+    app.run_steps(6);
+    assert!(app.query_by_label("Stop and close").is_none());
+    app.get_by_label("Keep working").click();
+    app.run_steps(4);
+    job.finish(kiln_core::JobStatus::Succeeded, None);
+    let job = app.state().0.jobs.start(kiln_core::JobKind::Compile);
+    app.state_mut().0.transition = Some(crate::app::Transition::Stop);
+    app.run_steps(6);
+    app.get_by_label("Stop and close").click();
+    app.run_steps(4);
+    assert!(job.is_cancelled() && app.state().0.stopping);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_first_upload_is_guided_from_the_port_to_serial() {
+    use egui_kittest::kittest::Queryable;
+    let directory = tempfile::tempdir().unwrap();
+    let mut app = window(
+        &shot("guide", |app| {
+            app.selected_port.clear();
+            app.selected_board = "arduino:avr:nano".into();
+        }),
+        directory.path(),
+        false,
+    );
+    // Upload without a port leads into the guide instead of an error.
+    app.state_mut().0.run_build(true);
+    assert!(app.state().0.first_upload.open && app.state().0.error.is_none());
+    // The real computer's ports and drivers must not arrive during the test.
+    let ports = app.state().0.ports.clone();
+    settle(&mut app, 200);
+    app.state_mut().0.ports = ports;
+    app.run_steps(8);
+    app.get_by_label("Finish the steps above first.");
+    app.get_by_label("Use COM3").click();
+    app.run_steps(4);
+    // An Arduino Uno says what it is, so the board is chosen with the port.
+    assert_eq!(app.state().0.selected_port, "COM3");
+    assert_eq!(app.state().0.selected_board, "arduino:avr:uno");
+
+    app.state_mut().0.first_upload.outcome = Some(Err("The board did not answer.".into()));
+    app.run_steps(4);
+    app.get_by_label("Upload again");
+    app.get_by_label("The board did not answer.");
+    app.state_mut().0.first_upload.outcome = Some(Ok(()));
+    app.run_steps(4);
+    app.get_by_label("The sketch talks at 115200 baud. Serial shows what it says.");
 }

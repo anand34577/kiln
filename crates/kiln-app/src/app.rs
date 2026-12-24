@@ -37,6 +37,7 @@ pub(crate) enum AppMessage {
         Result<serde_json::Value, String>,
     ),
     Package(Result<String, String>),
+    Drivers(Vec<crate::first_upload::Driver>),
     Build {
         firmware: Box<crate::firmware::Image>,
         upload: bool,
@@ -134,6 +135,8 @@ pub(crate) enum FileAction {
 
 pub(crate) enum Transition {
     Exit,
+    /// Something is still running. It can be stopped first.
+    Stop,
     Switch(Project),
 }
 
@@ -145,6 +148,8 @@ pub struct KilnApp {
     pub(crate) history: Vec<crate::history::Entry>,
     pub(crate) packages: crate::packages::Packages,
     pub(crate) transition: Option<Transition>,
+    /// Kiln closes as soon as nothing runs any more.
+    pub(crate) stopping: bool,
     pub(crate) exiting: bool,
     pub(crate) tree: Vec<crate::views::TreeRow>,
     pub(crate) collapsed: HashSet<PathBuf>,
@@ -191,13 +196,15 @@ pub struct KilnApp {
     pub(crate) command_index: usize,
     pub(crate) file_filter: String,
     pub(crate) active_file: Option<PathBuf>,
-    /// The active document with `\n` line endings; `editor_crlf` remembers how
-    /// the file itself ends its lines.
+    /// The active document with `\n` line endings; `editor_endings` tells how
+    /// the file itself ends them.
     pub(crate) editor_text: String,
-    pub(crate) editor_crlf: bool,
+    pub(crate) editor_endings: kiln_project::Endings,
     /// A caret position to apply before the editor is next drawn.
     pub(crate) pending_caret: Option<usize>,
-    pub(crate) highlight: crate::syntax::Cache,
+    pub(crate) highlight: crate::code_view::CodeView,
+    /// Selections beside the main one, which the text field keeps.
+    pub(crate) carets: Vec<crate::cursors::Range>,
     pub(crate) find: crate::editor::Find,
     pub(crate) status: String,
     pub(crate) toasts: crate::toast::Toasts,
@@ -219,6 +226,7 @@ pub struct KilnApp {
     pub(crate) serial: crate::monitor::Monitor,
     /// When to try the port again after the board went away.
     pub(crate) reconnect: Option<Instant>,
+    pub(crate) first_upload: crate::first_upload::FirstUpload,
     pub(crate) serial_input: String,
     pub(crate) serial_history: Vec<String>,
     pub(crate) serial_history_index: Option<usize>,
@@ -272,6 +280,7 @@ pub struct KilnApp {
     pub(crate) insight: crate::insight::Insight,
     pub(crate) file_action: Option<FileAction>,
     pub(crate) pending_close: Option<PathBuf>,
+    pub(crate) conflict: Option<crate::conflict::Conflict>,
     pub(crate) pending_jump: Option<(usize, usize)>,
     pub(crate) cursor_line: usize,
     pub(crate) cursor_column: usize,
@@ -300,7 +309,7 @@ impl KilnApp {
         settings: Settings,
         project: Option<Project>,
     ) -> Self {
-        install_fonts(context);
+        install_fonts(context, settings.code_ligatures);
         apply_theme(context, settings.theme, settings.density);
         let events = EventBus::default();
         let jobs = JobManager::new(events.clone());
@@ -335,6 +344,7 @@ impl KilnApp {
             console_open: settings.console_open,
             assistant_open: settings.assistant_open,
             transition: None,
+            stopping: false,
             exiting: false,
             files: Vec::new(),
             tree: Vec::new(),
@@ -381,9 +391,10 @@ impl KilnApp {
             file_filter: String::new(),
             active_file: None,
             editor_text: String::new(),
-            editor_crlf: false,
+            editor_endings: Default::default(),
             pending_caret: None,
             highlight: Default::default(),
+            carets: Vec::new(),
             find: Default::default(),
             status: "Ready".into(),
             toasts: Default::default(),
@@ -402,6 +413,7 @@ impl KilnApp {
             selected_port,
             serial: Default::default(),
             reconnect: None,
+            first_upload: Default::default(),
             serial_input: String::new(),
             serial_history: Vec::new(),
             serial_history_index: None,
@@ -447,6 +459,7 @@ impl KilnApp {
             insight: Default::default(),
             file_action: None,
             pending_close: None,
+            conflict: None,
             pending_jump: None,
             cursor_line: 1,
             cursor_column: 1,
@@ -565,7 +578,8 @@ impl KilnApp {
         self.builds = Default::default();
         self.studio = crate::studio::Studio::load(project.root(), self.settings_store.path());
         self.bench = Default::default();
-        self.history = crate::history::read(project.root()).unwrap_or_default();
+        let (history, damaged) = crate::history::read_or_restart(project.root());
+        self.history = history;
         if project.kind() == ProjectKind::Arduino {
             if let Some(board) = kiln_build::arduino::locked_board(project.root()) {
                 self.selected_board = board;
@@ -596,7 +610,11 @@ impl KilnApp {
                 }
             }
         }
-        self.status = format!("Opened {}", project.name());
+        self.status = if damaged {
+            "The build history was damaged, so a new one was started".into()
+        } else {
+            format!("Opened {}", project.name())
+        };
         self.error = None;
         self.build_output.clear();
         self.diagnostics.clear();
@@ -629,9 +647,17 @@ impl KilnApp {
             return Ok(());
         }
         let text = editors.text(&path).unwrap_or_default();
+        let legacy = editors.is_legacy(&path);
         drop(editors);
+        if legacy {
+            self.status = format!(
+                "{} uses an older text format. Saving a change makes it UTF-8.",
+                crate::views::slashed(&path)
+            );
+        }
         self.load_text(text);
         self.find.reset_match();
+        self.carets.clear();
         self.completion.close();
         self.cursor_line = 1;
         self.cursor_column = 1;
@@ -641,8 +667,8 @@ impl KilnApp {
 
     /// Show a document in the editor, which works in `\n` line endings.
     fn load_text(&mut self, text: String) {
-        self.editor_crlf = text.contains("\r\n");
-        self.editor_text = if self.editor_crlf {
+        self.editor_endings = kiln_project::Endings::of(&text);
+        self.editor_text = if self.editor_endings != kiln_project::Endings::Lf {
             text.replace("\r\n", "\n")
         } else {
             text
@@ -654,14 +680,10 @@ impl KilnApp {
         let Some(path) = self.active_file.clone() else {
             return;
         };
-        let text = if self.editor_crlf {
-            self.editor_text.replace('\n', "\r\n")
-        } else {
-            self.editor_text.clone()
-        };
+        let text = self.editor_text.clone();
         let result = match self.editors.lock() {
             Ok(mut editors) => editors
-                .apply_text(&path, text, kiln_project::EditOrigin::User)
+                .apply_editor_text(&path, text, kiln_project::EditOrigin::User)
                 .map_err(|error| error.to_string()),
             Err(_) => Err("The editor is unavailable.".into()),
         };
@@ -687,34 +709,6 @@ impl KilnApp {
             self.follow_edit(&before);
             self.insight.touch();
             self.pending_caret = crate::editor::end_of_change(&before, &self.editor_text);
-        }
-    }
-
-    pub(crate) fn save_all(&mut self) {
-        match self.save_changes() {
-            Ok(()) => {
-                self.git.touch();
-                self.status = "Saved all files".into();
-                self.error = None;
-            }
-            Err(error) => self.error = Some(error.to_string()),
-        }
-    }
-
-    pub(crate) fn save_active(&mut self) {
-        let Some(path) = self.active_file.clone() else {
-            return;
-        };
-        match self.editors.lock() {
-            Ok(mut editors) => match editors.save(&path) {
-                Ok(()) => {
-                    self.git.touch();
-                    self.status = format!("Saved {}", path.display());
-                    self.error = None;
-                }
-                Err(error) => self.error = Some(error.to_string()),
-            },
-            Err(_) => self.error = Some("The editor is unavailable.".into()),
         }
     }
 
@@ -854,6 +848,10 @@ impl KilnApp {
 
     /// Start a build and bring its output into view.
     pub(crate) fn run_build(&mut self, upload: bool) {
+        if upload && self.selected_port.is_empty() && !self.busy {
+            self.open_first_upload();
+            return;
+        }
         if self
             .project
             .as_ref()
@@ -934,8 +932,7 @@ impl KilnApp {
             self.refresh_ports();
             return;
         }
-        if let Err(error) = self.save_changes() {
-            self.error = Some(format!("Save failed. {error}"));
+        if !self.save_first() {
             return;
         }
         self.last_build = None;
@@ -1411,9 +1408,13 @@ impl KilnApp {
                         // Reset and bootloader launches can change or briefly remove the port.
                         self.refresh_ports();
                     }
+                    if upload {
+                        self.first_upload_ended(passed);
+                    }
                     self.finish_matrix_step(passed, stopped);
                     self.simulate_built(passed);
                 }
+                AppMessage::Drivers(drivers) => self.drivers_found(drivers),
                 AppMessage::Package(result) => {
                     self.packages.running = false;
                     self.packages.install_job = None;
@@ -1696,6 +1697,33 @@ impl KilnApp {
         }
     }
 
+    /// Whether a board is being written. Stopping then can leave it without a
+    /// working program. Work without a job of its own counts too, because
+    /// nothing can stop it.
+    pub(crate) fn writing_board(&self) -> bool {
+        let running: Vec<_> = self
+            .jobs
+            .snapshots()
+            .into_iter()
+            .filter(|job| job.status == kiln_core::JobStatus::Running)
+            .collect();
+        (self.busy && running.is_empty()) || running.iter().any(|job| job.kind == JobKind::Upload)
+    }
+
+    /// Ask everything that runs to stop, then close.
+    pub(crate) fn stop_and_close(&mut self) {
+        for job in self.jobs.snapshots() {
+            if job.status == kiln_core::JobStatus::Running {
+                let _ = self.jobs.cancel(job.id);
+            }
+        }
+        if self.agent_busy {
+            self.stop_agent();
+        }
+        self.stopping = true;
+        self.status = "Stopping, then closing…".into();
+    }
+
     fn modal_open(&self) -> bool {
         self.confirm_agent
             || self.providers.open
@@ -1709,8 +1737,10 @@ impl KilnApp {
             || self.show_new_project
             || self.show_new_file_dialog
             || self.pending_close.is_some()
+            || self.conflict.is_some()
             || self.file_action.is_some()
             || self.insight.show_checks
+            || self.first_upload.open
             || self.command_palette_open
             || self.transition.is_some()
     }
@@ -1886,11 +1916,16 @@ impl KilnApp {
 
 impl eframe::App for KilnApp {
     fn logic(&mut self, context: &egui::Context, _frame: &mut eframe::Frame) {
-        if (self.packages.running || self.agent_writing || self.busy)
-            && context.input(|i| i.viewport().close_requested())
-        {
+        let working = self.packages.running || self.agent_writing || self.busy;
+        if self.stopping && !working {
+            self.stopping = false;
+            context.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+        if working && context.input(|i| i.viewport().close_requested()) {
             context.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.error = Some("Wait for the running task to finish before closing Kiln.".into());
+            if !self.stopping {
+                self.transition = Some(Transition::Stop);
+            }
         } else if !self.exiting
             && context.input(|i| i.viewport().close_requested())
             && self.has_changes()
@@ -2068,6 +2103,10 @@ impl KilnApp {
             self.show_transition(ui);
             return;
         }
+        if self.conflict.is_some() {
+            self.show_conflict_dialog(ui);
+            return;
+        }
         if self.confirm_agent {
             self.show_agent_confirmation(ui);
             return;
@@ -2120,6 +2159,10 @@ impl KilnApp {
         }
         if self.insight.show_checks {
             self.show_checks_dialog(ui);
+        }
+        // Installing a board covers the guide, which comes back afterwards.
+        if self.first_upload.open && !self.packages.open {
+            self.show_first_upload(ui);
         }
         if self.command_palette_open {
             self.show_command_palette(ui);

@@ -15,6 +15,7 @@ compile_commands.json
 
 # Local working notes about what is left to do, not part of the project.
 REMAINING.md
+/AUDIT-REPORT.md
 .env.*
 !.env.example
 arduino_secrets.h

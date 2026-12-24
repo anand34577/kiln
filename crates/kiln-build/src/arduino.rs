@@ -325,7 +325,7 @@ impl BuildBackend for ArduinoBackend {
     }
 
     async fn clean(&self, project: &Project, _target: &Target) -> Result<()> {
-        let build_dir = project.root().join(".kiln").join("build");
+        let build_dir = crate::types::work_folder(project.root()).join("build");
         match tokio::fs::remove_dir_all(&build_dir).await {
             Ok(()) => Ok(()),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),

@@ -323,7 +323,7 @@ impl KilnApp {
                 let reference = &mut app.board_reference;
                 let before = reference.model;
                 ui.horizontal(|ui| {
-                    combo("physical-board")
+                    combo("physical-board", "Board")
                         .width(250.0)
                         .selected_text(
                             reference

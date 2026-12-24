@@ -33,7 +33,7 @@ struct Session {
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 struct Unsaved {
     path: PathBuf,
-    /// Of the file the text was based on.
+    /// Of the file the text was based on. Empty when that file was gone.
     digest: String,
     text: String,
 }
@@ -88,14 +88,14 @@ impl KilnApp {
             let mut room = MOST;
             for path in open.iter().filter(|path| editors.is_dirty(path)) {
                 let text = editors.text(path).unwrap_or_default();
-                let Ok(base) = std::fs::read(root.join(path)) else {
-                    continue;
-                };
+                // A file that was deleted outside Kiln still has unsaved text,
+                // and this copy is then the only one.
+                let base = std::fs::read(root.join(path)).ok();
                 if text.len() <= room {
                     room -= text.len();
                     unsaved.push(Unsaved {
                         path: path.clone(),
-                        digest: digest(&base),
+                        digest: base.map(|base| digest(&base)).unwrap_or_default(),
                         text,
                     });
                 }
@@ -170,6 +170,14 @@ impl KilnApp {
                 let _ = editors.open(&project, path);
             }
             for unsaved in session.unsaved {
+                if !project.root().join(&unsaved.path).exists() {
+                    let back = editors.restore_missing(&project, &unsaved.path, &unsaved.text);
+                    if let Err(error) = &back {
+                        tracing::warn!(%error, "could not bring back a deleted file");
+                    }
+                    recovered += usize::from(back.is_ok());
+                    continue;
+                }
                 if !editors.contains(&unsaved.path) {
                     continue;
                 }

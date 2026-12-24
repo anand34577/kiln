@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+kiln-core = { path = "../kiln-core" }
 parking_lot.workspace = true
 portable-pty = "0.9"
 thiserror.workspace = true

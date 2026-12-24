@@ -16,6 +16,16 @@ pub enum ProjectKind {
     MicroPython,
 }
 
+/// What a tool may do with a path without asking.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Guard {
+    Open,
+    /// It decides which programs a build runs, so a person has to agree.
+    BuildConfig,
+    /// Git's and Kiln's own files. Some of them are programs that run later.
+    Protected,
+}
+
 /// A canonical project root. All file APIs accept paths relative to this root.
 #[derive(Clone, Debug)]
 pub struct Project {
@@ -178,7 +188,39 @@ impl Project {
 
     pub fn read_file(&self, relative: impl AsRef<Path>) -> Result<String> {
         let path = self.resolve(relative)?;
-        Ok(fs::read_to_string(path)?)
+        Ok(crate::document::read_text(&path)?.0)
+    }
+
+    /// Whether a tool may write or delete `relative`. The name is judged both
+    /// as given and where it leads, so links and short names change nothing.
+    pub fn guard(&self, relative: impl AsRef<Path>) -> Guard {
+        let relative = relative.as_ref();
+        let real = self
+            .resolve_for_write(relative)
+            .ok()
+            .and_then(|path| path.strip_prefix(&self.root).map(Path::to_owned).ok());
+        let mut guard = Guard::Open;
+        for path in std::iter::once(relative).chain(real.as_deref()) {
+            let names: Vec<String> = path.components().map(plain_name).collect();
+            if names.iter().any(|name| {
+                matches!(name.as_str(), ".git" | ".kiln")
+                    || name.starts_with("git~")
+                    || name.starts_with("kiln~")
+            }) {
+                return Guard::Protected;
+            }
+            let last = names.last().map_or("", String::as_str);
+            let script = self.kind == ProjectKind::PlatformIo && last.ends_with(".py");
+            if script
+                || matches!(
+                    last,
+                    "platformio.ini" | "sketch.yaml" | "sketch.yml" | "library.json"
+                )
+            {
+                guard = Guard::BuildConfig;
+            }
+        }
+        guard
     }
 
     pub fn create_file(&self, relative: impl AsRef<Path>, contents: &str) -> Result<()> {
@@ -197,7 +239,7 @@ impl Project {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
-        kiln_core::atomic_write(&path, contents.as_bytes())?;
+        kiln_core::write_project_file(&path, contents.as_bytes())?;
         Ok(path)
     }
 
@@ -255,6 +297,14 @@ impl Project {
     }
 }
 
+/// A name as Windows compares it: any case, no trailing dots or spaces, and
+/// without the name of a stream behind a colon.
+fn plain_name(component: Component<'_>) -> String {
+    let name = component.as_os_str().to_string_lossy().to_lowercase();
+    let name = name.split(':').next().unwrap_or_default();
+    name.trim_end_matches(['.', ' ']).to_owned()
+}
+
 fn detect_kind(root: &Path) -> Result<ProjectKind> {
     if root.join("platformio.ini").is_file() {
         return Ok(ProjectKind::PlatformIo);
@@ -280,17 +330,58 @@ fn detect_kind(root: &Path) -> Result<ProjectKind> {
 }
 
 fn validate_sketch_name(name: &str) -> Result<()> {
-    let valid = !name.is_empty()
-        && name.chars().all(|character| {
-            character.is_ascii_alphanumeric() || character == '_' || character == '-'
-        });
-    if valid {
-        Ok(())
-    } else {
-        Err(ProjectError::InvalidProject(
-            "sketch names may contain only ASCII letters, numbers, '_' and '-'".into(),
-        ))
+    match sketch_name_problem(name) {
+        None => Ok(()),
+        Some(problem) => Err(ProjectError::InvalidProject(problem.into())),
     }
+}
+
+/// Longest name Arduino accepts for a sketch.
+const LONGEST_NAME: usize = 63;
+
+/// Why a sketch cannot be called `name`, in words for the person typing it.
+pub fn sketch_name_problem(name: &str) -> Option<&'static str> {
+    let allowed =
+        |character: char| character.is_ascii_alphanumeric() || character == '_' || character == '-';
+    let stem = name.to_ascii_lowercase();
+    let numbered = |prefix: &str| {
+        stem.strip_prefix(prefix)
+            .is_some_and(|rest| rest.len() == 1 && rest.as_bytes()[0].is_ascii_digit())
+    };
+    if name.is_empty() {
+        Some("Enter a name for the sketch.")
+    } else if !name.chars().all(allowed) {
+        Some("Use English letters, numbers, - and _ only. Arduino does not allow spaces.")
+    } else if name.starts_with('-') {
+        Some("Start the name with a letter or a number.")
+    } else if name.len() > LONGEST_NAME {
+        Some("Use 63 characters or fewer.")
+    } else if matches!(stem.as_str(), "con" | "prn" | "aux" | "nul")
+        || numbered("com")
+        || numbered("lpt")
+    {
+        Some("Windows keeps this name for itself. Choose another one.")
+    } else {
+        None
+    }
+}
+
+/// The nearest name that is allowed, or nothing when no letter is left.
+pub fn suggest_sketch_name(name: &str) -> Option<String> {
+    let mut new = String::new();
+    for character in name.trim().chars() {
+        if character.is_ascii_alphanumeric() || character == '-' {
+            new.push(character);
+        } else if !new.is_empty() && !new.ends_with('_') {
+            new.push('_');
+        }
+    }
+    let new = new.trim_matches(['_', '-']);
+    let mut new: String = new.chars().take(LONGEST_NAME).collect();
+    if sketch_name_problem(&new).is_some() && !new.is_empty() {
+        new.push_str("_sketch");
+    }
+    sketch_name_problem(&new).is_none().then_some(new)
 }
 
 fn collect_files(root: &Path, directory: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
@@ -365,6 +456,51 @@ mod tests {
         let project = Project::create_arduino(directory.path(), "Blink").unwrap();
         assert!(project.resolve("../secret").is_err());
         assert!(project.resolve("/tmp/secret").is_err());
+    }
+
+    #[test]
+    fn tools_are_kept_away_from_files_that_run_programs() {
+        let directory = tempfile::tempdir().unwrap();
+        let project = Project::create_arduino(directory.path(), "Blink").unwrap();
+        for path in [
+            ".git/hooks/post-commit",
+            ".GIT/config",
+            ".git./config",
+            ".git /config",
+            "GIT~1/config",
+            ".git::$INDEX_ALLOCATION/config",
+            "src/../.git/config",
+            "lib/x/.git/config",
+            ".kiln/stamp.json",
+        ] {
+            assert_eq!(project.guard(path), Guard::Protected, "{path}");
+        }
+        for path in [
+            "platformio.ini",
+            "PlatformIO.ini",
+            "sketch.yaml",
+            "lib/a/library.json",
+        ] {
+            assert_eq!(project.guard(path), Guard::BuildConfig, "{path}");
+        }
+        for path in ["Blink.ino", "src/git.h", ".gitignore", "tool.py"] {
+            assert_eq!(project.guard(path), Guard::Open, "{path}");
+        }
+    }
+
+    #[test]
+    fn a_sketch_name_is_explained_and_repaired() {
+        assert_eq!(sketch_name_problem("Blink-2_b"), None);
+        for bad in ["", "My Sketch", "naïve", "CON", "com1", "-x"] {
+            assert!(sketch_name_problem(bad).is_some(), "{bad}");
+        }
+        assert!(sketch_name_problem(&"a".repeat(64)).is_some());
+        assert_eq!(
+            suggest_sketch_name("My  Sketch!").as_deref(),
+            Some("My_Sketch")
+        );
+        assert_eq!(suggest_sketch_name("CON").as_deref(), Some("CON_sketch"));
+        assert_eq!(suggest_sketch_name("ब्लिंक"), None);
     }
 
     #[test]

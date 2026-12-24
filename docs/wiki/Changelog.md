@@ -4,6 +4,17 @@ What changed in each release, written for the person using the program rather th
 who wrote it. The repository's [CHANGELOG.md](https://github.com/anand34577/kiln/blob/main/CHANGELOG.md)
 has the same list with more detail.
 
+## 0.9.0, December 2026
+
+**A guide for the first upload.** Plug in the board and follow four steps. Kiln names a missing
+driver, uploads the sketch and opens Serial at the right speed.
+
+**A quicker, safer editor.** Use several carets, fold blocks and settle Git conflicts in the editor.
+Large files respond faster. Kiln asks before one version of a file replaces another.
+
+**Better answers when something is wrong.** Setup checks have a button that helps, and folders named
+in any script build on Windows.
+
 ## 0.8.1, December 2026
 
 **Build locks release reliably.** Finish a build and start another without a stale project lock, including when another process still holds a handle to the lock file. This fixes lock reacquisition on macOS.

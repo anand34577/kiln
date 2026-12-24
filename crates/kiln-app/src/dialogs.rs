@@ -8,13 +8,16 @@ use egui::{
     RichText, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui,
 };
 use kiln_core::{Density, Theme};
-use kiln_project::Project;
+use kiln_project::{
+    project::{sketch_name_problem, suggest_sketch_name},
+    Project,
+};
 
 use crate::{
     app::{Activity, ConsoleTab, FileAction, KilnApp, Transition},
     components::{
         app_palette, combo, field, focus_ring, form_row, hairline, icon_button, inset, keycaps,
-        list_row, segmented, slider, submitted, text_at, text_button, ButtonKind,
+        list_row, name, segmented, slider, submitted, text_at, text_button, ButtonKind,
     },
     icons::{self, Icon},
     panels::hint,
@@ -112,7 +115,53 @@ impl KilnApp {
         }
     }
 
+    fn show_stop_dialog(&mut self, ui: &mut Ui) {
+        if !(self.packages.running || self.agent_writing || self.busy) {
+            // It finished while the question was open.
+            self.transition = None;
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+            return;
+        }
+        let writing = self.writing_board();
+        let closed = dialog(
+            ui,
+            "stop-and-close",
+            if writing {
+                "Kiln is writing to a board"
+            } else {
+                "Stop and close Kiln?"
+            },
+            420.0,
+            self,
+            |ui, _| {
+                ui.label(if writing {
+                    "Wait until it is done. Stopping now could leave the board without a working program."
+                } else {
+                    "A task is still running. Its result is lost if you stop it."
+                });
+            },
+            |ui, app| {
+                if !writing
+                    && text_button(ui, "Stop and close", ButtonKind::Primary, true).clicked()
+                {
+                    app.transition = None;
+                    app.stop_and_close();
+                }
+                if text_button(ui, "Keep working", ButtonKind::Secondary, true).clicked() {
+                    app.transition = None;
+                }
+            },
+        );
+        if closed {
+            self.transition = None;
+        }
+    }
+
     pub(crate) fn show_transition(&mut self, ui: &mut Ui) {
+        if matches!(self.transition, Some(Transition::Stop)) {
+            self.show_stop_dialog(ui);
+            return;
+        }
         let exit = matches!(self.transition, Some(Transition::Exit));
         let mut decision = None;
         let decide = &mut decision;
@@ -149,11 +198,9 @@ impl KilnApp {
         let Some(save) = decision else {
             return;
         };
-        if save {
-            if let Err(error) = self.save_changes() {
-                self.dialog_error = Some(error.to_string());
-                return;
-            }
+        if save && !self.save_first() {
+            self.dialog_error = self.error.take();
+            return;
         }
         match self.transition.take() {
             Some(Transition::Exit) => {
@@ -165,11 +212,11 @@ impl KilnApp {
                     self.error = Some(error.to_string());
                 }
             }
-            None => {}
+            Some(Transition::Stop) | None => {}
         }
     }
 
-    fn dialog_error_line(&self, ui: &mut Ui) {
+    pub(crate) fn dialog_error_line(&self, ui: &mut Ui) {
         if let Some(error) = &self.dialog_error {
             ui.add_space(SPACE_SM);
             ui.add(Label::new(RichText::new(error).color(app_palette(ui).error)).wrap());
@@ -260,6 +307,9 @@ impl KilnApp {
             Some(true) => self.save_settings(ui.ctx()),
             Some(false) => {
                 if let Some(backup) = self.settings_backup.take() {
+                    if self.settings.code_ligatures != backup.code_ligatures {
+                        crate::theme::install_fonts(ui.ctx(), backup.code_ligatures);
+                    }
                     self.settings = backup;
                     apply_theme(ui.ctx(), self.settings.theme, self.settings.density);
                 }
@@ -326,7 +376,7 @@ impl KilnApp {
         }
         ui.add_space(SPACE_SM);
         form_row(ui, "Editor theme", "Colors for the code editor", |ui| {
-            combo("editor-theme")
+            combo("editor-theme", "Editor theme")
                 .width(156.0)
                 .selected_text(
                     self.settings
@@ -352,12 +402,11 @@ impl KilnApp {
             .inner_margin(Margin::same(SPACE_MD as i8))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.label(crate::syntax::Cache::default().job(
-                    "void setup() {\n  Serial.begin(115200);\n}",
+                ui.label(crate::syntax::highlight_cpp(
+                    "void setup() {\n  if (speed != 0) Serial.begin(115200);\n}",
                     &FontId::monospace(TEXT_SMALL),
-                    theme,
-                    crate::syntax::Language::Cpp,
                     syntax,
+                    &mut false,
                 ));
             });
         ui.add_space(SPACE_LG);
@@ -404,6 +453,26 @@ impl KilnApp {
                 );
             },
         );
+        form_row(
+            ui,
+            "Joined symbols",
+            "Draw pairs such as != and -> as one sign",
+            |ui| {
+                let options = [(false, "Off"), (true, "On")];
+                if segmented(ui, &options, &mut self.settings.code_ligatures) {
+                    crate::theme::install_fonts(ui.ctx(), self.settings.code_ligatures);
+                }
+            },
+        );
+        form_row(
+            ui,
+            "Format on save",
+            "Tidy C and C++ files. Needs clangd",
+            |ui| {
+                let options = [(false, "Off"), (true, "On")];
+                segmented(ui, &options, &mut self.settings.format_on_save);
+            },
+        );
     }
 
     fn assistant_settings(&mut self, ui: &mut Ui) {
@@ -419,7 +488,7 @@ impl KilnApp {
                 "Add a hosted model or a model running on this computer.",
             );
         } else {
-            combo("preferred-ai-provider")
+            combo("preferred-ai-provider", "AI provider")
                 .selected_text(
                     selected.map_or("Default provider", |provider| provider.display_name()),
                 )
@@ -493,7 +562,7 @@ impl KilnApp {
             "Compiler warnings",
             "How much the compiler reports",
             |ui| {
-                combo("warnings-level")
+                combo("warnings-level", "Compiler warnings")
                     .width(120.0)
                     .selected_text(warning_name(&self.settings.warning_level))
                     .show_ui(ui, |ui| {
@@ -512,23 +581,26 @@ impl KilnApp {
             "Verbose output",
             "Show every command the toolchain runs",
             |ui| {
-                ui.add(egui::Checkbox::without_text(
-                    &mut self.settings.verbose_build,
-                ));
+                let check = egui::Checkbox::without_text(&mut self.settings.verbose_build);
+                let check = ui.add(check);
+                name(ui, &check, "Verbose output");
             },
         );
         form_row(ui, "Parallel jobs", "0 uses every processor core", |ui| {
-            ui.add_sized(
+            let jobs = ui.add_sized(
                 [64.0, ui.spacing().interact_size.y],
                 egui::DragValue::new(&mut self.settings.build_jobs).range(0..=64),
             );
+            name(ui, &jobs, "Parallel jobs");
         });
         form_row(
             ui,
             "Allow PlatformIO builds",
             "PlatformIO downloads platforms, toolchains and libraries into your user folder when it builds.",
             |ui| {
-                ui.add(egui::Checkbox::without_text(&mut self.settings.platformio_allow_package_installs));
+                let allowed = &mut self.settings.platformio_allow_package_installs;
+                let check = ui.add(egui::Checkbox::without_text(allowed));
+                name(ui, &check, "Allow PlatformIO builds");
             },
         );
     }
@@ -545,13 +617,15 @@ impl KilnApp {
         .into_iter()
         .enumerate()
         {
-            let (name, checked, found) = &tools[index];
-            caption(ui, name);
+            let (tool, checked, found) = &tools[index];
+            caption(ui, tool);
             let mut text = path.to_string_lossy().into_owned();
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
                 let width = ui.available_width() - 88.0;
-                if field(ui, &mut text, "Program name or full path", width).changed() {
+                let program = field(ui, &mut text, "Program name or full path", width);
+                name(ui, &program, tool);
+                if program.changed() {
                     *path = PathBuf::from(&text);
                 }
                 if text_button(ui, "Browse…", ButtonKind::Secondary, true).clicked() {
@@ -565,7 +639,7 @@ impl KilnApp {
                 match found {
                     Some(found) => hint(ui, &format!("Found at {}", found.display())),
                     None => {
-                        let missing = if *name == crate::app::LANGUAGE_SERVER {
+                        let missing = if *tool == crate::app::LANGUAGE_SERVER {
                             "Not found. Optional: it adds errors while typing, better completion and formatting."
                         } else {
                             "Not found. Install it or point to the program."
@@ -589,16 +663,17 @@ impl KilnApp {
             ui.add_space(SPACE_MD);
         }
         caption(ui, "Additional board URLs");
-        ui.add(
+        let urls = ui.add(
             TextEdit::multiline(&mut self.settings_urls)
                 .hint_text("https://…/package_index.json, one per line")
                 .desired_rows(3)
                 .desired_width(f32::INFINITY)
                 .font(FontId::monospace(TEXT_SMALL)),
         );
+        name(ui, &urls, "Additional board URLs");
         ui.add_space(SPACE_MD);
         caption(ui, "Terminal shell");
-        field(
+        let shell = field(
             ui,
             &mut self.settings.terminal_shell,
             if cfg!(windows) {
@@ -608,6 +683,7 @@ impl KilnApp {
             },
             f32::INFINITY,
         );
+        name(ui, &shell, "Terminal shell");
         ui.add_space(SPACE_XS);
         hint(ui, "Used the next time the terminal starts.");
         ui.add_space(SPACE_MD);
@@ -624,7 +700,9 @@ impl KilnApp {
         caption(ui, "Debugger");
         let mut debugger = self.settings.debugger.to_string_lossy().into_owned();
         let hint_text = "Found with the board's toolchain";
-        if field(ui, &mut debugger, hint_text, f32::INFINITY).changed() {
+        let program = field(ui, &mut debugger, hint_text, f32::INFINITY);
+        name(ui, &program, "Debugger program");
+        if program.changed() {
             self.settings.debugger = PathBuf::from(debugger);
         }
         ui.add_space(SPACE_XS);
@@ -707,9 +785,24 @@ impl KilnApp {
             self,
             |ui, app| {
                 caption(ui, "Name");
-                let name = field(ui, &mut app.new_project_name, "Blink", f32::INFINITY);
+                let input = field(ui, &mut app.new_project_name, "Blink", f32::INFINITY);
+                name(ui, &input, "Name of the sketch");
                 if std::mem::take(&mut app.dialog_focus) {
-                    name.request_focus();
+                    input.request_focus();
+                }
+                let typed = app.new_project_name.trim().to_owned();
+                let problem = sketch_name_problem(&typed).filter(|_| !typed.is_empty());
+                if let Some(problem) = problem {
+                    ui.add_space(SPACE_XS);
+                    let color = app_palette(ui).warning;
+                    ui.label(RichText::new(problem).size(TEXT_SMALL).color(color));
+                    if let Some(better) = suggest_sketch_name(&typed) {
+                        let label = format!("Use {better}");
+                        if text_button(ui, &label, ButtonKind::Secondary, true).clicked() {
+                            app.new_project_name = better;
+                            app.dialog_error = None;
+                        }
+                    }
                 }
                 ui.add_space(SPACE_MD);
                 caption(ui, "Location");
@@ -728,19 +821,20 @@ impl KilnApp {
                     .inner;
                 ui.add_space(SPACE_SM);
                 let name_text = app.new_project_name.trim();
-                if !name_text.is_empty() {
+                if sketch_name_problem(name_text).is_none() {
                     let file = PathBuf::from(app.new_project_parent.trim())
                         .join(name_text)
                         .join(format!("{name_text}.ino"));
                     hint(ui, &format!("Creates {}", file.display()));
                 }
                 app.dialog_error_line(ui);
-                if submitted(ui, &name) || submitted(ui, &parent) {
+                let valid = sketch_name_problem(app.new_project_name.trim()).is_none();
+                if valid && (submitted(ui, &input) || submitted(ui, &parent)) {
                     app.create_project();
                 }
             },
             |ui, app| {
-                let ready = !app.new_project_name.trim().is_empty();
+                let ready = sketch_name_problem(app.new_project_name.trim()).is_none();
                 if text_button(ui, "Create sketch", ButtonKind::Primary, ready).clicked() {
                     app.create_project();
                 }
@@ -776,17 +870,18 @@ impl KilnApp {
             self,
             |ui, app| {
                 caption(ui, "Name");
-                let name = field(
+                let input = field(
                     ui,
                     &mut app.new_file_name,
                     "motor.h or src/motor.cpp",
                     f32::INFINITY,
                 );
+                name(ui, &input, "Name of the file");
                 if std::mem::take(&mut app.dialog_focus) {
-                    name.request_focus();
+                    input.request_focus();
                 }
                 app.dialog_error_line(ui);
-                if submitted(ui, &name) {
+                if submitted(ui, &input) {
                     app.create_file();
                 }
             },
@@ -843,14 +938,15 @@ impl KilnApp {
                 self,
                 |ui, app| {
                     caption(ui, "New name, with its folder");
-                    let name = field(ui, &mut app.new_file_name, "", f32::INFINITY);
+                    let input = field(ui, &mut app.new_file_name, "", f32::INFINITY);
+                    name(ui, &input, "New name");
                     if std::mem::take(&mut app.dialog_focus) {
-                        name.request_focus();
+                        input.request_focus();
                     }
                     ui.add_space(SPACE_XS);
                     hint(ui, "#include lines that name this file are not changed.");
                     app.dialog_error_line(ui);
-                    if submitted(ui, &name) {
+                    if submitted(ui, &input) {
                         app.apply_file_action();
                     }
                 },
@@ -974,7 +1070,10 @@ impl KilnApp {
                     };
                     match saved {
                         Ok(()) => app.close_file(&path),
-                        Err(error) => app.dialog_error = Some(error),
+                        Err(error) => {
+                            app.save_failed(&error);
+                            app.dialog_error = app.error.take();
+                        }
                     }
                 }
                 if text_button(ui, "Don't save", ButtonKind::Secondary, true).clicked() {
@@ -1074,6 +1173,7 @@ impl KilnApp {
                                     .align(Align2::LEFT_CENTER)
                                     .frame(Frame::NONE),
                             );
+                            name(ui, &input, "Search commands, files and functions");
                             input.request_focus();
                             if input.changed() {
                                 self.command_index = 0;
@@ -1153,6 +1253,9 @@ impl KilnApp {
                 self.debug_continue();
             }
             PaletteAction::Format => self.format_file(),
+            PaletteAction::SaveCopy => self.save_copy(),
+            PaletteAction::FoldAll => self.highlight.fold_all(),
+            PaletteAction::UnfoldAll => self.highlight.unfold_all(),
             PaletteAction::RestartLanguage => self.restart_language_server(),
             PaletteAction::DebugStop => self.stop_debugging(),
             PaletteAction::Breakpoint => self.toggle_breakpoint(self.cursor_line),
@@ -1209,6 +1312,7 @@ impl KilnApp {
             PaletteAction::Definition => self.go_to_definition(),
             PaletteAction::References => self.find_references(),
             PaletteAction::CheckSetup => self.run_checks(),
+            PaletteAction::FirstUpload => self.open_first_upload(),
             PaletteAction::Symbol(path, line) => self.go_to_symbol(&path, line),
         }
     }
@@ -1256,6 +1360,9 @@ enum PaletteAction {
     Rebuild,
     Upload,
     Format,
+    SaveCopy,
+    FoldAll,
+    UnfoldAll,
     RestartLanguage,
     DebugContinue,
     DebugStop,
@@ -1273,6 +1380,7 @@ enum PaletteAction {
     Definition,
     References,
     CheckSetup,
+    FirstUpload,
     Symbol(String, usize),
 }
 
@@ -1312,7 +1420,10 @@ fn palette_entries(app: &KilnApp) -> Vec<PaletteEntry> {
         if app.active_file.is_some() {
             add("Save file", "", "Ctrl+S", Action::Save);
             add("Save all files", "", "Ctrl+Shift+S", Action::SaveAll);
+            add("Save a copy…", "Somewhere else", "", Action::SaveCopy);
             add("Find and replace", "", "Ctrl+F", Action::Find);
+            add("Fold every block", "", "", Action::FoldAll);
+            add("Unfold every block", "", "", Action::UnfoldAll);
             add("Close file", "", "Ctrl+W", Action::CloseFile);
             add("Go to definition", "", "F12", Action::Definition);
             if app.language.ready() {
@@ -1336,6 +1447,8 @@ fn palette_entries(app: &KilnApp) -> Vec<PaletteEntry> {
         add("Search in every file", "", keys, Action::SearchFiles);
         let detail = "Toolchain, board, port and sketch";
         add("Check setup", detail, "", Action::CheckSetup);
+        let detail = "Connect, choose the board, upload, open Serial";
+        add("Guided first upload", detail, "", Action::FirstUpload);
         let detail = "After installing a library, for example";
         add("Restart clangd", detail, "", Action::RestartLanguage);
         add("New file", "", "", Action::NewFile);
@@ -1472,6 +1585,11 @@ const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
             ("Alt+Down", "Move lines down"),
             ("Shift+Alt+Down", "Repeat lines"),
             ("Ctrl+Shift+K", "Delete lines"),
+            ("Ctrl+D", "Select the next same word too"),
+            ("Alt+Click", "Add a caret"),
+            ("Ctrl+Shift+[", "Fold the block"),
+            ("Ctrl+Shift+]", "Unfold the block"),
+            ("Ctrl+Up", "Scroll without moving the caret"),
             ("Ctrl+G", "Go to a line"),
             ("F12", "Go to definition"),
             ("Shift+F12", "Find where a name is used"),

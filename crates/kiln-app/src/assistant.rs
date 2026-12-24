@@ -6,7 +6,7 @@ use egui::{
     ScrollArea, Stroke, TextEdit, TextFormat, Ui,
 };
 use kiln_agent::{AgentError, AgentMode, AgentRun, Exchange, Progress, ProviderClient, ToolEvent};
-use kiln_mcp::{tool_definitions, Change};
+use kiln_mcp::Change;
 use tokio::task::AbortHandle;
 
 use crate::{
@@ -219,7 +219,7 @@ impl KilnApp {
 
     /// Stop waiting for the provider and stop any build the assistant started.
     /// Changes it already made stay, and undo covers them.
-    fn stop_agent(&mut self) {
+    pub(crate) fn stop_agent(&mut self) {
         if let Some(task) = self.assistant.task.take() {
             task.abort();
         }
@@ -507,7 +507,7 @@ impl KilnApp {
                     ui.label(RichText::new("Model").size(TEXT_META).color(colors.muted));
                     let mut selection = chosen.clone();
                     let width = (ui.available_width() - 62.0).max(120.0);
-                    combo("agent-model")
+                    combo("agent-model", "Model")
                         .width(width)
                         .selected_text(RichText::new(&chosen).font(FontId::monospace(TEXT_SMALL)))
                         .show_ui(ui, |ui| {
@@ -623,7 +623,7 @@ impl KilnApp {
                     .iter()
                     .find(|provider| provider.id == self.agent_provider)
                     .map_or("Default provider", |provider| provider.display_name());
-                combo("agent-provider")
+                combo("agent-provider", "AI provider")
                     .selected_text(current)
                     .show_ui(ui, |ui| {
                         ui.selectable_value(
@@ -704,6 +704,7 @@ impl KilnApp {
                         .desired_width(f32::INFINITY)
                         .frame(Frame::NONE),
                 );
+                crate::components::name(ui, &prompt, "Message to the assistant");
                 let shortcut = prompt.has_focus()
                     && ui.input_mut(|input| {
                         input.consume_key(egui::Modifiers::COMMAND, egui::Key::Enter)
@@ -856,6 +857,7 @@ impl KilnApp {
             self.current_target()
                 .map_or_else(|error| error, |target| target.name)
         });
+        let board = crate::views::board_label(&self.boards, &board);
         let port = given(&["port"])
             .or_else(|| (!self.selected_port.is_empty()).then(|| self.selected_port.clone()));
         if let Some(files) = arguments["files"].as_array() {
@@ -866,21 +868,74 @@ impl KilnApp {
             );
         }
         match port {
-            Some(port) => format!("It goes to {board} on {port} and replaces what runs there."),
-            None => format!("It is built for {board}, but no port is chosen."),
+            Some(port) => format!(
+                "Kiln will build {} and replace the program on {board} ({port}).",
+                self.project
+                    .as_ref()
+                    .map_or_else(|| "the project".into(), kiln_project::Project::name)
+            ),
+            None => format!("Kiln will build for {board}, but no port is chosen."),
         }
+    }
+
+    /// What a call that needs a decision would do, in words for the user. The
+    /// tool descriptions are written for the model and are never shown here.
+    fn approval_text(&self, tool: &str, arguments: &serde_json::Value) -> (String, String) {
+        let given = |key: &str| arguments[key].as_str().unwrap_or_default().to_owned();
+        let port = || match given("port") {
+            port if port.is_empty() => "the connected board".to_owned(),
+            port => port,
+        };
+        let (question, meaning) = match tool {
+            "upload" => ("Upload to the board?", self.upload_summary(arguments)),
+            "restore_release" => (
+                "Put an earlier version on the board?",
+                format!(
+                    "This replaces the program on {} with the saved release in {}.",
+                    port(),
+                    given("path")
+                ),
+            ),
+            "serial_write" => (
+                "Send this to the board?",
+                format!("The text below goes to {} exactly as shown.", port()),
+            ),
+            "delete_file" => (
+                "Delete this file?",
+                format!("{} is removed from the project folder.", given("path")),
+            ),
+            "install_package" => (
+                "Install this package?",
+                format!(
+                    "Kiln will download {} and add it to your Arduino tools. Packages can contain programs that run during a build.",
+                    given("name")
+                ),
+            ),
+            "test_project" => (
+                "Run the project's tests?",
+                "This builds and runs the tests in this project. Tests set up for a real board replace the program on it.".into(),
+            ),
+            "write_file" | "create_file" | "edit_file" => (
+                "Change a build settings file?",
+                format!(
+                    "{} decides which programs run when you build. Allow this only if you understand the change.",
+                    given("path")
+                ),
+            ),
+            other => {
+                return (
+                    format!("Allow {}?", other.replace('_', " ")),
+                    "The assistant needs your permission for this step.".into(),
+                )
+            }
+        };
+        (question.into(), meaning)
     }
 
     /// The exact call the assistant wants to make, and the two answers to it.
     fn approval_card(&self, ui: &mut Ui, colors: &Palette) -> Option<bool> {
         let call = self.assistant.paused.as_ref()?.pending.first()?;
-        let question = match call.name.as_str() {
-            "restore_release" => "Replace firmware with this archived release?".to_owned(),
-            "upload" => "Upload to the board?".to_owned(),
-            "serial_write" => "Send this to the board?".to_owned(),
-            "delete_file" => "Delete this file for good?".to_owned(),
-            name => format!("Run {name}?"),
-        };
+        let (question, meaning) = self.approval_text(&call.name, &call.arguments);
         let mut answer = None;
         Frame::new()
             .fill(colors.overlay)
@@ -894,12 +949,13 @@ impl KilnApp {
                         .font(semibold(TEXT_BODY))
                         .color(colors.text),
                 );
-                if let Some(tool) = tool_definitions().iter().find(|t| t.name == call.name) {
-                    hint(ui, tool.description);
-                }
-                if call.name == "upload" {
-                    hint(ui, &self.upload_summary(&call.arguments));
-                }
+                ui.label(
+                    RichText::new(meaning)
+                        .size(TEXT_SMALL)
+                        .color(colors.text_secondary),
+                );
+                ui.add_space(SPACE_XS);
+                hint(ui, "The exact request:");
                 let arguments = match &call.arguments {
                     serde_json::Value::Object(map) if map.is_empty() => String::new(),
                     arguments => serde_json::to_string_pretty(arguments).unwrap_or_default(),

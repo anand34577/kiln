@@ -4,6 +4,44 @@ All notable changes to Kiln are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.0] - 2026-12-24
+
+### Added
+
+- Guided first upload: connect, choose the board, upload and open Serial in one place. It names a
+  missing Windows USB driver, recognises official Uno, Mega, Leonardo and Micro boards, and reads
+  the serial speed from the sketch. Upload opens it when no port is selected.
+- Several carets, code folding, and Keep mine, Keep theirs and Keep both for Git conflicts.
+- Format on save and code ligatures, both off by default.
+- A choice of versions when a file changed both in Kiln and outside it, with a copy as a way out.
+- Buttons beside failed setup checks, and a check of the sketch name while it is typed.
+- `kiln ports` works without a project. Reports, `kiln call` and `kiln mcp` accept `--fqbn` and
+  `--environment`.
+
+### Changed
+
+- Typing and scrolling in large files is faster.
+- The dashboard shows the relevant pages first, and starter sketches say what they need.
+- The second serial monitor is hidden until it is asked for.
+- Closing while a task runs offers to stop it, except while a board is being written.
+- MQTT uses a small built-in client and the system's certificate check.
+
+### Fixed
+
+- Sketches in folders named in other scripts build on Windows.
+- Line endings and older text encodings survive an edit. Unsaved text of a deleted file comes back.
+- A damaged build history is kept aside instead of stopping new records.
+- Every control has a name for screen readers, and low-contrast colors were corrected.
+
+### Security
+
+- Agent tools need `edit_build_config` to change files that decide what a build runs, and cannot
+  write Git hooks or similar files at all.
+- Provider keys are refused over plain HTTP outside the local network, and do not follow redirects
+  to another server.
+- A clangd download without a published checksum is refused.
+- The MQTT library with known certificate flaws is gone, and CI scans for vulnerable dependencies.
+
 ## [0.8.1] - 2026-12-23
 
 ### Fixed
