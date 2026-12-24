@@ -1,6 +1,6 @@
 # Quick start
 
-Kiln 0.4 · Windows x64. The same first run works on Linux and macOS, where the release
+Kiln 0.9 · Windows x64. The same first run works on Linux and macOS, where the release
 archive is unpacked instead of installed.
 
 ## First run on a computer with no Arduino tools

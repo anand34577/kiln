@@ -9,7 +9,7 @@ only the first section is new.
 **Windows 10 or 11**
 
 1. Open [Releases](https://github.com/anand34577/kiln/releases) and download
-   `kiln-0.8.1-windows-x86_64-setup.exe`.
+   `kiln-0.9.0-windows-x86_64-setup.exe`.
 2. The installer is unsigned. Check the source and checksum before running it.
 3. The installer asks where to put the program and whether to add a desktop shortcut and a
    `PATH` entry. Both are optional. It does not need administrator rights.
@@ -70,7 +70,10 @@ You need a board, a USB cable, and, for clone boards, the USB driver the seller 
    name if Kiln recognises it.
 2. Check the board in the header matches the one in your hand. If it does not, open **Boards**
    in the left rail and pick the right one.
-3. Press **Upload** (Ctrl+U). If the serial monitor is open on that port, Kiln closes it for
+3. Press **Upload** (Ctrl+U). With no port selected, a guide opens. It lists the board as soon as
+   you plug it in, names a missing Windows driver, uploads, and opens Serial at the right speed. You
+   can also open it with **Guided first upload** in the command palette (Ctrl+K).
+   If the serial monitor is open on that port, Kiln closes it for
    the upload and reopens it afterwards.
 4. The board restarts when the upload finishes. For Blink, the LED near pin 13 blinks once a
    second.

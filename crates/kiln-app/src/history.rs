@@ -27,6 +27,20 @@ pub fn read(root: &Path) -> anyhow::Result<Vec<Entry>> {
     }
     Ok(serde_json::from_slice(&fs::read(p)?)?)
 }
+
+/// The history, starting a new one if the file is damaged. The damaged file is
+/// kept, and the second value says that this happened.
+pub fn read_or_restart(root: &Path) -> (Vec<Entry>, bool) {
+    match read(root) {
+        Ok(rows) => (rows, false),
+        Err(error) => {
+            tracing::warn!(%error, "the build history is damaged");
+            let old = root.join(PATH);
+            let kept = fs::rename(&old, old.with_file_name("history.damaged.json"));
+            (Vec::new(), kept.is_ok())
+        }
+    }
+}
 pub fn record(root: &Path, target: String, build: &BuildResult) -> anyhow::Result<()> {
     let map = build
         .artifacts
@@ -56,7 +70,7 @@ pub fn record(root: &Path, target: String, build: &BuildResult) -> anyhow::Resul
     if entry.flash.is_none() && entry.ram.is_none() {
         return Ok(());
     }
-    let mut rows = read(root)?;
+    let (mut rows, _) = read_or_restart(root);
     rows.insert(0, entry);
     rows.truncate(30);
     fs::create_dir_all(root.join(".kiln"))?;
@@ -201,7 +215,7 @@ impl KilnApp {
                                 .font(semibold(TEXT_BODY))
                                 .color(colors.text),
                         );
-                        egui::ComboBox::from_id_salt(key)
+                        crate::components::combo("trend-target", "Board")
                             .selected_text(&target)
                             .show_ui(ui, |ui| {
                                 for id in targets {
@@ -482,6 +496,18 @@ mod tests {
             vec![(-7, "b".into()), (4, "a".into())]
         );
         assert_eq!(delta(Some(3), Some(8)), "3 B (-5)");
+    }
+
+    #[test]
+    fn a_damaged_history_is_kept_aside_and_a_new_one_starts() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        fs::create_dir_all(root.join(".kiln")).unwrap();
+        fs::write(root.join(PATH), "[{broken").unwrap();
+        record(root, "arduino:avr:uno".into(), &build(Some(924))).unwrap();
+        assert_eq!(read(root).unwrap().len(), 1);
+        let kept = root.join(PATH).with_file_name("history.damaged.json");
+        assert_eq!(fs::read_to_string(kept).unwrap(), "[{broken");
     }
 
     #[test]

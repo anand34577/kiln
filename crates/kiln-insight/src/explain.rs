@@ -21,6 +21,16 @@ type Rule = (&'static str, &'static str, &'static str);
 /// Pattern, cause, fix. `$1` stands for the first captured group. The first
 /// rule that matches wins, so specific ones come first.
 const RULES: &[Rule] = &[
+    (
+        r"[\\/]\?{2,}[^\\/]*[\\/].*(?i:invalid argument|no such file)",
+        "A folder in the path has letters this board's compiler cannot open.",
+        "Move the project, and any library it uses, to a folder with a plain English name such as C:\\Arduino.",
+    ),
+    (
+        r"(?i)main file missing from sketch: .*?([^\\/]+\.ino)",
+        "The main file has to have the same name as its folder.",
+        "Rename the main file to $1, or rename the folder to match the file.",
+    ),
     (r"(?i)verification error|verification failed|verify error|md5 of file does not match",
      "Flash verification failed.", "Check power and the selected board. Reconnect and verify the intended image before retrying."),
     (r"(?i)wrong boot mode|no serial data received",
@@ -310,6 +320,14 @@ mod tests {
                 .as_deref(),
             Some("Servo")
         );
+    }
+
+    #[test]
+    fn folder_problems_are_explained() {
+        let found = explain("avr-g++: C:\\????\\Blink\\a.cpp: Invalid argument").unwrap();
+        assert!(found.fix.contains("plain English name"));
+        let line = "Error: main file missing from sketch: C:\\Sketches\\Lamp\\Lamp.ino";
+        assert!(explain(line).unwrap().fix.contains("Lamp.ino"));
     }
 
     #[test]

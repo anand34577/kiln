@@ -83,7 +83,12 @@ impl BackendRegistry {
 }
 
 pub fn validate_build_dir(request: &BuildRequest) -> Result<()> {
-    let root = dunce::canonicalize(&request.project_root)?;
+    let mut root = dunce::canonicalize(&request.project_root)?;
+    let work = crate::types::work_folder(&root);
+    if !work.starts_with(&root) {
+        std::fs::create_dir_all(&work)?;
+        root = dunce::canonicalize(&work)?;
+    }
     let relative = request.build_dir.strip_prefix(&root).map_err(|_| {
         BuildError::InvalidRequest("Build directory must be inside the project".into())
     })?;
@@ -152,10 +157,10 @@ pub fn project_lock(root: &Path) -> Result<ProjectLock> {
         .create(true)
         .truncate(false)
         .open(path)?;
-    file.try_lock().map_err(|e| {
-        BuildError::Backend(format!(
-            "Cannot lock build folder. Check for another Kiln build. {e}"
-        ))
+    file.try_lock().map_err(|_| {
+        BuildError::Backend(
+            "Another Kiln build is using this project. Wait for it to finish or stop it.".into(),
+        )
     })?;
     Ok(ProjectLock(file))
 }

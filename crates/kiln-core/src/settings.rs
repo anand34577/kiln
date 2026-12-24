@@ -117,6 +117,9 @@ pub struct Settings {
     /// Interface zoom, 1.0 being the natural size for this screen.
     pub ui_scale: f32,
     pub editor_font_size: f32,
+    /// Draw pairs such as `!=` as one symbol.
+    pub code_ligatures: bool,
+    pub format_on_save: bool,
     /// Shell used by the integrated terminal. Empty means "pick the platform
     /// default", which is PowerShell on Windows and `$SHELL` on Unix.
     pub terminal_shell: String,
@@ -165,6 +168,8 @@ impl Default for Settings {
             density: Density::Comfortable,
             ui_scale: 1.0,
             editor_font_size: 14.0,
+            code_ligatures: false,
+            format_on_save: false,
             terminal_shell: String::new(),
             build_jobs: 0,
             verbose_build: false,

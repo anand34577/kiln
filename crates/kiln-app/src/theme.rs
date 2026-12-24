@@ -168,11 +168,14 @@ pub(crate) fn palette(theme: Theme) -> Palette {
             border_strong: rgb(0x4c6080),
             text: rgb(0xe1edff),
             text_secondary: rgb(0xb7c8e2),
-            muted: rgb(0x95a9c8),
+            muted: rgb(0xa0b4d3),
             accent: rgb(0x87b8ff),
             accent_hover: rgb(0xa5ccff),
             accent_soft: rgb(0x253d60),
             on_accent: rgb(0x101a2a),
+            secondary: rgb(0x50c6a4),
+            success: rgb(0x64c68c),
+            error: rgb(0xff968d),
             ..palette(Theme::Dark)
         },
         Theme::Linen => Palette {
@@ -191,6 +194,10 @@ pub(crate) fn palette(theme: Theme) -> Palette {
             accent: rgb(0x6d4619),
             accent_hover: rgb(0x5f3810),
             accent_soft: rgb(0xf2e2c8),
+            secondary: rgb(0x056b56),
+            success: rgb(0x126d38),
+            warning: rgb(0x815600),
+            error: rgb(0xb12b23),
             ..palette(Theme::Light)
         },
         Theme::Dark => Palette {
@@ -205,7 +212,7 @@ pub(crate) fn palette(theme: Theme) -> Palette {
             border_strong: Color32::from_rgb(0x43, 0x48, 0x52),
             text: Color32::from_rgb(0xe3, 0xe5, 0xe9),
             text_secondary: Color32::from_rgb(0xb1, 0xb6, 0xbf),
-            muted: Color32::from_rgb(0x8c, 0x92, 0x9d),
+            muted: Color32::from_rgb(0x9d, 0xa3, 0xae),
             accent: Color32::from_rgb(0xe5, 0x8f, 0x52),
             accent_hover: Color32::from_rgb(0xf0, 0xa3, 0x6c),
             accent_soft: Color32::from_rgb(0x3a, 0x2a, 0x1f),
@@ -213,7 +220,7 @@ pub(crate) fn palette(theme: Theme) -> Palette {
             secondary: Color32::from_rgb(0x4c, 0xc2, 0xa0),
             success: Color32::from_rgb(0x62, 0xc4, 0x8a),
             warning: Color32::from_rgb(0xe0, 0xae, 0x4a),
-            error: Color32::from_rgb(0xee, 0x71, 0x68),
+            error: Color32::from_rgb(0xfa, 0x7d, 0x74),
             shadow: Color32::from_black_alpha(120),
         },
         Theme::Light => Palette {
@@ -228,15 +235,15 @@ pub(crate) fn palette(theme: Theme) -> Palette {
             border_strong: Color32::from_rgb(0xb4, 0xb9, 0xc3),
             text: Color32::from_rgb(0x1b, 0x1d, 0x21),
             text_secondary: Color32::from_rgb(0x47, 0x4c, 0x55),
-            muted: Color32::from_rgb(0x64, 0x6a, 0x75),
-            accent: Color32::from_rgb(0xb0, 0x4f, 0x14),
+            muted: Color32::from_rgb(0x5a, 0x60, 0x6b),
+            accent: Color32::from_rgb(0xa3, 0x42, 0x07),
             accent_hover: Color32::from_rgb(0x96, 0x3f, 0x0b),
             accent_soft: Color32::from_rgb(0xfb, 0xe9, 0xde),
             on_accent: Color32::WHITE,
-            secondary: Color32::from_rgb(0x0f, 0x75, 0x60),
-            success: Color32::from_rgb(0x1f, 0x7a, 0x45),
-            warning: Color32::from_rgb(0x85, 0x5a, 0x00),
-            error: Color32::from_rgb(0xb8, 0x32, 0x2a),
+            secondary: Color32::from_rgb(0x07, 0x6d, 0x58),
+            success: Color32::from_rgb(0x13, 0x6e, 0x39),
+            warning: Color32::from_rgb(0x82, 0x57, 0x00),
+            error: Color32::from_rgb(0xb3, 0x2d, 0x25),
             shadow: Color32::from_black_alpha(36),
         },
         Theme::HighContrast => Palette {
@@ -343,9 +350,21 @@ pub(crate) fn active_metrics(context: &egui::Context) -> Metrics {
     metrics(active_density(context))
 }
 
+/// Rename the table with the glyph substitutions, so that shaping finds none and
+/// `!=` stays two characters.
+fn without_ligatures(font: &[u8]) -> Vec<u8> {
+    let mut font = font.to_vec();
+    let tables = usize::from(u16::from_be_bytes([font[4], font[5]]));
+    let names = (0..tables).map(|table| 12 + table * 16);
+    if let Some(at) = names.into_iter().find(|at| &font[*at..at + 4] == b"GSUB") {
+        font[at..at + 4].copy_from_slice(b"xSUB");
+    }
+    font
+}
+
 /// Load the bundled faces. Once per context: rebuilding the glyph atlas on every
 /// theme change made the switch stutter.
-pub(crate) fn install_fonts(context: &egui::Context) {
+pub(crate) fn install_fonts(context: &egui::Context, ligatures: bool) {
     let mut fonts = FontDefinitions::default();
     let inter = include_bytes!("../../../assets/fonts/Inter-Variable.ttf");
     let mono = include_bytes!("../../../assets/fonts/JetBrainsMono-Variable.ttf");
@@ -358,7 +377,12 @@ pub(crate) fn install_fonts(context: &egui::Context) {
         (SEMIBOLD, FontData::from_static(inter).tweak(weight(620.0))),
         (
             "jetbrains-mono",
-            FontData::from_static(mono).tweak(weight(400.0)),
+            if ligatures {
+                FontData::from_static(mono)
+            } else {
+                FontData::from_owned(without_ligatures(mono))
+            }
+            .tweak(weight(400.0)),
         ),
     ];
     for (name, data) in faces {
@@ -505,4 +529,51 @@ pub(crate) fn apply_theme(context: &egui::Context, theme: Theme, density: Densit
     // A theme change repaints the whole window on the next frame instead of
     // waiting for the next input event.
     context.request_repaint();
+}
+
+/// Text has to stand out by 4.5 to 1 on every surface, also the ones a row
+/// gets while the pointer is over it or it is selected (WCAG AA).
+#[test]
+fn every_text_color_is_readable_on_every_surface() {
+    let light = |color: Color32| {
+        let channel = |value: u8| {
+            let value = f64::from(value) / 255.0;
+            if value <= 0.04045 {
+                value / 12.92
+            } else {
+                ((value + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * channel(color.r()) + 0.7152 * channel(color.g()) + 0.0722 * channel(color.b())
+    };
+    for theme in Theme::ALL {
+        let p = palette(theme);
+        for (name, color) in [
+            ("text", p.text),
+            ("secondary text", p.text_secondary),
+            ("muted", p.muted),
+            ("accent", p.accent),
+            ("live", p.secondary),
+            ("success", p.success),
+            ("warning", p.warning),
+            ("error", p.error),
+        ] {
+            for surface in [
+                p.background,
+                p.surface,
+                p.canvas,
+                p.sunken,
+                p.overlay,
+                p.surface_hover,
+                p.surface_active,
+            ] {
+                let (a, b) = (light(color), light(surface));
+                let ratio = (a.max(b) + 0.05) / (a.min(b) + 0.05);
+                assert!(
+                    ratio >= 4.5,
+                    "{theme:?}: {name} on {surface:?} is {ratio:.2}"
+                );
+            }
+        }
+    }
 }

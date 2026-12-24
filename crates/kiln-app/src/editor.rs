@@ -19,7 +19,6 @@ use crate::{
     },
     icons::{self, Icon},
     insight::{severity_tone, Mark},
-    syntax::Language,
     theme::{
         palette, syntax_colors, Palette, RADIUS_MD, RADIUS_XS, SPACE_SM, STRIP_HEIGHT, TEXT_BODY,
         TEXT_META, TEXT_SMALL,
@@ -130,6 +129,7 @@ impl KilnApp {
             return;
         }
         self.find_bar(ui);
+        self.show_merge_bar(ui);
         self.show_code_editor(ui);
     }
 
@@ -279,7 +279,7 @@ impl KilnApp {
             220.0,
         );
 
-        let close_rect = Rect::from_center_size(pos2(rect.right() - 17.0, y), Vec2::splat(20.0));
+        let close_rect = Rect::from_center_size(pos2(rect.right() - 17.0, y), Vec2::splat(24.0));
         let close = ui.interact(
             close_rect,
             ui.scope_id().with(("tab-close", path)),
@@ -429,10 +429,18 @@ impl KilnApp {
 
     fn replace_matches(&mut self, matches: &[(usize, usize)], which: Range<usize>) {
         let total = which.len();
-        for (start, end) in matches[which].iter().rev() {
-            self.editor_text =
-                replace_range(&self.editor_text, *start..*end, &self.find.replacement);
+        let mut edited = String::with_capacity(self.editor_text.len());
+        let mut rest = self.editor_text.as_str();
+        let mut at = 0;
+        for &(start, end) in &matches[which] {
+            let from = byte_at(rest, start - at);
+            edited.push_str(&rest[..from]);
+            edited.push_str(&self.find.replacement);
+            rest = &rest[from + byte_at(&rest[from..], end - start)..];
+            at = end;
         }
+        edited.push_str(rest);
+        self.editor_text = edited;
         self.commit_editor_text();
         if total == 1 {
             // Move on to the match that followed the one just replaced.
@@ -449,9 +457,8 @@ impl KilnApp {
         let Some(path) = self.active_file.clone() else {
             return;
         };
-        // Ctrl and the wheel, or Ctrl and Up/Down, change the code size the
-        // way other editors do. The events are consumed, so the editor does
-        // not scroll instead, and only while the pointer is over it.
+        // Ctrl and the wheel change the code size the way other editors do. The
+        // event is consumed, and only while the pointer is over the code.
         let over = ui.input(|input| {
             input
                 .pointer
@@ -466,24 +473,6 @@ impl KilnApp {
                         delta, modifiers, ..
                     } if modifiers.command => {
                         step += delta.y.signum();
-                        false
-                    }
-                    egui::Event::Key {
-                        key: egui::Key::ArrowUp,
-                        pressed: true,
-                        modifiers,
-                        ..
-                    } if modifiers.command && !modifiers.shift => {
-                        step += 1.0;
-                        false
-                    }
-                    egui::Event::Key {
-                        key: egui::Key::ArrowDown,
-                        pressed: true,
-                        modifiers,
-                        ..
-                    } if modifiers.command && !modifiers.shift => {
-                        step -= 1.0;
                         false
                     }
                     _ => true,
@@ -503,6 +492,8 @@ impl KilnApp {
             &path,
         ));
         let focused = ui.memory(|memory| memory.has_focus(editor_id)) && ui.is_enabled();
+        // Lines to scroll by without moving the caret.
+        let mut scroll = 0.0f32;
         if focused {
             // The document keeps the history, so undo also covers edits made
             // by the assistant and by replace.
@@ -512,6 +503,20 @@ impl KilnApp {
                 self.editor_history(true);
             } else if key(Modifiers::COMMAND, Key::Z) {
                 self.editor_history(false);
+            }
+            if key(Modifiers::COMMAND, Key::ArrowUp) {
+                scroll = 1.0;
+            } else if key(Modifiers::COMMAND, Key::ArrowDown) {
+                scroll = -1.0;
+            }
+            if key(shift, Key::OpenBracket) {
+                if let Some(line) = self.highlight.block_around(self.cursor_line - 1) {
+                    self.highlight.toggle(line);
+                }
+            } else if key(shift, Key::CloseBracket)
+                && self.highlight.is_folded(self.cursor_line - 1)
+            {
+                self.highlight.toggle(self.cursor_line - 1);
             }
         }
 
@@ -549,9 +554,58 @@ impl KilnApp {
                 })
                 .unwrap_or_default()
         });
+        if focused && ui.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::D)) {
+            if selection.0 == selection.1 {
+                let word = crate::cursors::word_around(&text, selection.1);
+                target = Some((word, false));
+            } else if let Some(next) = crate::cursors::next_match(&text, selection, &self.carets) {
+                self.carets.push(selection);
+                target = Some((next, false));
+            }
+        }
+        // A click with Alt adds a caret, and one without goes back to one.
+        let pressed = ui.input(|input| {
+            let at = input.pointer.interact_pos().filter(|_| {
+                input.pointer.primary_pressed()
+                    && ui
+                        .max_rect()
+                        .contains(input.pointer.interact_pos().unwrap_or_default())
+            });
+            at.map(|_| input.modifiers.alt)
+        });
+        match pressed {
+            Some(true) if focused => self.carets.push(selection),
+            Some(_) => self.carets.clear(),
+            None => {}
+        }
+        if !focused && !self.carets.is_empty() {
+            // Escape takes the focus away before it gets here. It means one
+            // caret again, not leaving the editor.
+            if ui.input(|input| input.key_pressed(Key::Escape)) {
+                ui.memory_mut(|memory| memory.request_focus(editor_id));
+            }
+            self.carets.clear();
+        }
+        if focused && !self.carets.is_empty() {
+            let edit = crate::cursors::keys(ui, &text, selection, &mut self.carets);
+            if let Some((edited, range)) = edit {
+                changed = edited != text;
+                text = edited;
+                target = Some((range, false));
+                self.completion.close();
+            }
+        }
+        if let Some(((start, _), _)) = target {
+            let line = text[..byte_at(&text, start)].matches('\n').count();
+            cache.reveal(line);
+        }
         let caret = selection.1;
         let word = completion::word_at(&text, caret);
-        let suggestions = if focused && self.completion.is_open() && selection.0 == caret {
+        let suggestions = if focused
+            && self.completion.is_open()
+            && selection.0 == caret
+            && self.carets.is_empty()
+        {
             self.ask_completion(&text, &word);
             let mut found = self.server_suggestions(&word);
             let own = completion::suggestions(&text, &word);
@@ -582,7 +636,7 @@ impl KilnApp {
             text = edited;
             target = Some(((position, position), false));
             changed = true;
-        } else if focused {
+        } else if focused && self.carets.is_empty() {
             let comment = match crate::syntax::Language::of(&path) {
                 crate::syntax::Language::Cpp => Some("//"),
                 crate::syntax::Language::Ini => Some(";"),
@@ -610,25 +664,27 @@ impl KilnApp {
         let row_height = ui.fonts_mut(|fonts| fonts.row_height(&font));
         let digit = ui.fonts_mut(|fonts| fonts.glyph_width(&font, '0'));
         let line_count = text.matches('\n').count() + 1;
-        let longest = text.lines().map(|line| line.chars().count()).max();
         let digits = line_count.to_string().len().max(3) as f32;
         let area = ui.available_rect_before_wrap();
-        let gutter = area.with_max_x(area.left() + digits * digit + 30.0);
+        let gutter = area.with_max_x(area.left() + digits * digit + 42.0);
         let body = area.with_min_x(gutter.right());
         ui.painter().rect_filled(area, 0.0, colors.canvas);
-        let content_width = longest.unwrap_or(0) as f32 * digit + 60.0;
-        let size = vec2(content_width.max(body.width()), body.height());
+        let style = crate::code_view::Style {
+            path: &path,
+            font: &font,
+            theme,
+            colors: syntax_colors(theme),
+        };
+        ui.fonts_mut(|fonts| cache.layout(fonts, &text, &style));
+        let size = vec2((cache.width() + 60.0).max(body.width()), body.height());
 
         let found = if self.find.visible {
             self.find.matches(&text)
         } else {
             Vec::new()
         };
-        let language = Language::of(&path);
-        let syntax = syntax_colors(theme);
         let mut layouter = |ui: &Ui, buffer: &dyn egui::TextBuffer, _wrap_width: f32| {
-            let job = cache.job(buffer.as_str(), &font, theme, language, syntax);
-            ui.fonts_mut(|fonts| fonts.layout_job(job))
+            ui.fonts_mut(|fonts| cache.layout(fonts, buffer.as_str(), &style))
         };
         let stopped = self.stopped_line();
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(body));
@@ -636,6 +692,9 @@ impl KilnApp {
             .id_salt(("editor-scroll", &path))
             .auto_shrink([false, false])
             .show(&mut child, |ui| {
+                if scroll != 0.0 {
+                    ui.scroll_with_delta(vec2(0.0, scroll * row_height));
+                }
                 ui.visuals_mut().selection.bg_fill = colors.accent_soft;
                 ui.visuals_mut().selection.stroke.color = colors.text;
                 ui.visuals_mut().text_cursor.stroke.color = colors.text;
@@ -656,6 +715,7 @@ impl KilnApp {
                     .lock_focus(true)
                     .layouter(&mut layouter)
                     .show(ui);
+                crate::components::name(ui, &output.response, "Code editor");
                 let place = |position: usize| {
                     output
                         .galley
@@ -663,6 +723,7 @@ impl KilnApp {
                         .translate(output.galley_pos.to_vec2())
                 };
                 let mut shapes = Vec::new();
+                let shown = Shown::of(&output.galley, output.galley_pos.y, ui.clip_rect());
                 if let Some((line, innermost)) = stopped {
                     if let Some(at) = char_index(&text, line, 1) {
                         let row =
@@ -691,7 +752,20 @@ impl KilnApp {
                         }
                     }
                 }
+                for (start, end) in &self.carets {
+                    if !shown.touches(*start, *end) {
+                        continue;
+                    }
+                    for rect in shown.pieces(&output, *start, *end) {
+                        shapes.push(Shape::rect_filled(rect, 0.0, colors.accent_soft));
+                    }
+                    let caret = place(*end).expand2(vec2(1.0, 0.0));
+                    shapes.push(Shape::rect_filled(caret, 0.0, colors.text));
+                }
                 for (index, (start, end)) in found.iter().enumerate() {
+                    if !shown.touches(*start, *end) {
+                        continue;
+                    }
                     let rect = place(*start).union(place(*end));
                     if !ui.is_rect_visible(rect) {
                         continue;
@@ -705,6 +779,11 @@ impl KilnApp {
                             .gamma_multiply(if current { 0.5 } else { 0.22 }),
                     ));
                 }
+                let marks: Vec<Mark> = marks
+                    .iter()
+                    .filter(|mark| shown.lines.contains(&(mark.line - 1).min(line_count - 1)))
+                    .cloned()
+                    .collect();
                 for mark in &marks {
                     let Some(line) = text.lines().nth(mark.line.saturating_sub(1)) else {
                         continue;
@@ -742,6 +821,7 @@ impl KilnApp {
             })
             .inner;
 
+        self.highlight = cache;
         if suggestions.is_empty() {
             let name = output
                 .response
@@ -777,14 +857,14 @@ impl KilnApp {
             .interact(gutter, editor_id.with("gutter"), Sense::click())
             .on_hover_cursor(egui::CursorIcon::PointingHand);
         let mut toggled = None;
-        for (index, row) in output.galley.rows.iter().enumerate() {
-            let y = output.galley_pos.y + row.rect().center().y;
-            if y < gutter.top() - row_height {
+        let mut folding = None;
+        let shown = Shown::of(&output.galley, output.galley_pos.y, gutter);
+        for index in shown.lines {
+            let row = &output.galley.rows[index];
+            if row.size.y == 0.0 {
                 continue;
             }
-            if y > gutter.bottom() + row_height {
-                break;
-            }
+            let y = output.galley_pos.y + row.rect().center().y;
             if let Some((_, change)) = git.iter().find(|(line, _)| *line == index + 1) {
                 let edge = gutter.right() - 4.0;
                 let (top, bottom) = (y - row_height / 2.0, y + row_height / 2.0);
@@ -815,8 +895,45 @@ impl KilnApp {
             );
             let dot = pos2(gutter.left() + 9.0, y);
             let hot = margin.hovered() && pointer.is_some_and(|pointer| row.contains(pointer));
+            let arrow = pos2(gutter.right() - 14.0, y);
+            let folded = self.highlight.is_folded(index);
+            let foldable = folded || self.highlight.can_fold(index);
+            let on_arrow = hot && pointer.is_some_and(|pointer| pointer.x > arrow.x - 9.0);
+            if foldable && (folded || margin.hovered()) {
+                let icon = if folded {
+                    Icon::ChevronRight
+                } else {
+                    Icon::ChevronDown
+                };
+                let tone = if on_arrow { colors.text } else { colors.muted };
+                let rect = Rect::from_center_size(arrow, vec2(11.0, 11.0));
+                icons::paint(&painter, icon, rect, tone);
+            }
             if hot && margin.clicked() {
-                toggled = Some(index + 1);
+                if on_arrow && foldable {
+                    folding = Some(index);
+                } else {
+                    toggled = Some(index + 1);
+                }
+            }
+            if folded {
+                let end = output.galley.rows[index].rect().right() + output.galley_pos.x;
+                let chip = Rect::from_min_size(pos2(end + 6.0, y - 7.0), vec2(24.0, 14.0));
+                let response = ui
+                    .interact(
+                        chip.intersect(body),
+                        editor_id.with(("fold", index)),
+                        Sense::click(),
+                    )
+                    .on_hover_text("Show the hidden lines");
+                let painter = ui.painter_at(body);
+                painter.rect_filled(chip, 3.0, colors.surface_active);
+                let centre = Align2::CENTER_CENTER;
+                let size = FontId::proportional(TEXT_META);
+                painter.text(chip.center(), centre, "…", size, colors.text_secondary);
+                if response.clicked() {
+                    folding = Some(index);
+                }
             }
             let stop = self.debug.stop_at(&path, index + 1);
             if let Some(refused) = stop {
@@ -833,7 +950,7 @@ impl KilnApp {
                 }
             }
             painter.text(
-                pos2(gutter.right() - 14.0, y),
+                pos2(gutter.right() - 26.0, y),
                 Align2::RIGHT_CENTER,
                 index + 1,
                 FontId::monospace((font.size - 1.0).max(9.0)),
@@ -843,6 +960,10 @@ impl KilnApp {
                     colors.muted.gamma_multiply(0.85)
                 },
             );
+        }
+        if let Some(line) = folding {
+            self.highlight.toggle(line);
+            ui.ctx().request_repaint();
         }
         if let Some(line) = toggled {
             self.toggle_breakpoint(line);
@@ -882,6 +1003,7 @@ impl KilnApp {
             }
             let caret = byte_at(&text, range.primary.index.0);
             let before = &text[..caret];
+            let was = self.cursor_line;
             self.cursor_line = before.matches('\n').count() + 1;
             self.cursor_column = before
                 .rsplit('\n')
@@ -890,12 +1012,28 @@ impl KilnApp {
                 .chars()
                 .count()
                 + 1;
+            // The caret steps over folded lines. Any other way into them opens
+            // the fold.
+            if let Some((first, last)) = self.highlight.hidden_in(self.cursor_line - 1) {
+                let steps = ui.input(|input| {
+                    input.key_pressed(Key::ArrowDown) || input.key_pressed(Key::ArrowUp)
+                });
+                let line = if self.cursor_line > was { last } else { first };
+                match char_index(&text, line + 1, self.cursor_column) {
+                    Some(caret) if steps && !changed && range.is_empty() => {
+                        self.pending_caret = Some(caret);
+                    }
+                    _ => {
+                        self.highlight.reveal(self.cursor_line - 1);
+                    }
+                }
+                ui.ctx().request_repaint();
+            }
             let word = completion::word_at(&text, range.primary.index.0);
             let server = self.language.ready();
             self.completion.observe(&word, changed, server);
         }
         self.editor_text = text;
-        self.highlight = cache;
         if changed {
             if let Some(before) = before {
                 self.follow_edit(&before);
@@ -952,6 +1090,59 @@ impl KilnApp {
             return Some(index);
         }
         None
+    }
+}
+
+/// The part of the text that is on screen.
+struct Shown {
+    lines: Range<usize>,
+    /// In characters.
+    text: Range<usize>,
+}
+
+impl Shown {
+    fn of(galley: &egui::Galley, top: f32, clip: Rect) -> Self {
+        let rows = &galley.rows;
+        let first = rows.partition_point(|row| top + row.rect().bottom() < clip.top());
+        let last = rows.partition_point(|row| top + row.rect().top() <= clip.bottom());
+        let count = |rows: &[egui::epaint::text::PlacedRow]| -> usize {
+            rows.iter()
+                .map(|row| row.char_count_including_newline().0)
+                .sum()
+        };
+        let start = count(&rows[..first]);
+        let last = last.max(first);
+        Self {
+            lines: first..last,
+            text: start..start + count(&rows[first..last]),
+        }
+    }
+
+    fn touches(&self, start: usize, end: usize) -> bool {
+        start <= self.text.end && end >= self.text.start
+    }
+
+    /// The boxes, one for each line on screen, that a selection covers.
+    fn pieces(
+        &self,
+        output: &egui::text_edit::TextEditOutput,
+        start: usize,
+        end: usize,
+    ) -> Vec<Rect> {
+        let mut found = Vec::new();
+        let mut at = self.text.start;
+        for row in &output.galley.rows[self.lines.clone()] {
+            let length = row.char_count_excluding_newline().0;
+            let (from, to) = (start.max(at), end.min(at + length));
+            if from < to {
+                let x = |at: usize| row.pos.x + row.row.x_offset(egui::text::CharIndex(at));
+                let area = row.rect();
+                let span = Rect::from_x_y_ranges(x(from - at)..=x(to - at), area.y_range());
+                found.push(span.translate(output.galley_pos.to_vec2()));
+            }
+            at += row.char_count_including_newline().0;
+        }
+        found
     }
 }
 

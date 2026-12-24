@@ -81,7 +81,8 @@ pub(crate) enum Updates {
 pub(crate) fn secure(url: &str) -> Result<reqwest::Url, String> {
     let url = reqwest::Url::parse(url.trim()).map_err(|error| format!("{url}: {error}"))?;
     let local = matches!(url.host_str(), Some("127.0.0.1" | "localhost"));
-    if url.scheme() == "https" || (url.scheme() == "http" && local) {
+    let named = url.username().is_empty() && url.password().is_none();
+    if named && (url.scheme() == "https" || (url.scheme() == "http" && local)) {
         Ok(url)
     } else {
         Err("Updates are only fetched over https.".into())

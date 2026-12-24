@@ -1,6 +1,8 @@
 //! Editing whole lines, and finding the bracket that belongs to another.
 //! Positions count characters, like the editor's.
 
+use std::collections::BTreeMap;
+
 use crate::editor::byte_at;
 
 pub(crate) type Edit = (String, (usize, usize));
@@ -114,6 +116,54 @@ pub(crate) fn delete_lines(text: &str, start: usize, end: usize) -> Edit {
     (edited, (caret, caret))
 }
 
+/// Every pair of braces on two lines, by the line of the first. Lines count
+/// from 0, and the outermost pair on a line wins.
+pub(crate) fn blocks(text: &str) -> BTreeMap<usize, usize> {
+    let (mut found, mut open, mut line) = (BTreeMap::new(), Vec::new(), 0);
+    let bytes = text.as_bytes();
+    let mut at = 0;
+    while at < bytes.len() {
+        let next = bytes.get(at + 1);
+        match bytes[at] {
+            b'\n' => line += 1,
+            b'/' if next == Some(&b'/') => {
+                at += text[at..].find('\n').unwrap_or(text.len() - at);
+                continue;
+            }
+            b'/' if next == Some(&b'*') => {
+                let end = text[at + 2..].find("*/");
+                let end = end.map_or(text.len(), |end| at + end + 4);
+                line += text[at..end].matches('\n').count();
+                at = end;
+                continue;
+            }
+            quote @ (b'"' | b'\'') => {
+                // A text ends with its line at the latest.
+                at += 1;
+                while at < bytes.len() && bytes[at] != quote && bytes[at] != b'\n' {
+                    at += if bytes[at] == b'\\' && bytes.get(at + 1) != Some(&b'\n') {
+                        2
+                    } else {
+                        1
+                    };
+                }
+                if bytes.get(at) == Some(&b'\n') {
+                    continue;
+                }
+            }
+            b'{' => open.push(line),
+            b'}' => {
+                if let Some(first) = open.pop().filter(|first| *first < line) {
+                    found.insert(first, line);
+                }
+            }
+            _ => {}
+        }
+        at += 1;
+    }
+    found
+}
+
 /// The bracket at the caret and its partner. Brackets in comments, texts and
 /// character constants do not count.
 pub(crate) fn brackets(text: &str, caret: usize) -> Option<(usize, usize)> {
@@ -208,6 +258,15 @@ mod tests {
         assert_eq!(delete_lines(text, 3, 3), ("a\nccc".into(), (2, 2)));
         assert_eq!(delete_lines(text, 6, 6), ("a\nbb".into(), (2, 2)));
         assert_eq!(delete_lines("only", 1, 1), (String::new(), (0, 0)));
+    }
+
+    #[test]
+    fn blocks_are_found_outside_comments_and_texts() {
+        let text =
+            "void f() { // {\n if (x) {\n '{'; \"}\\\"{\"; /* {\n */\n }\n}\nint a[] = {1};\n}";
+        let found: Vec<_> = blocks(text).into_iter().collect();
+        assert_eq!(found, [(0, 5), (1, 4)]);
+        assert!(blocks("é \"\\").is_empty());
     }
 
     #[test]

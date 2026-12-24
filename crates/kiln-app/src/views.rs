@@ -432,7 +432,7 @@ impl KilnApp {
                 Some(id) => chip_label(id),
             };
             ui.horizontal_wrapped(|ui| {
-                egui::ComboBox::from_id_salt("chip-family")
+                crate::components::combo("chip-family", "Board family")
                     .width(116.0)
                     .selected_text(chip_title(self.board_chip))
                     .show_ui(ui, |ui| {

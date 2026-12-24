@@ -1,5 +1,5 @@
 use crate::app::KilnApp;
-use crate::components::{combo, text_button, ButtonKind};
+use crate::components::{combo, field, text_button, ButtonKind};
 use crate::theme::{SPACE_MD, SPACE_SM, SPACE_XS};
 use crate::views::caption;
 use kiln_build::{run_streaming, CommandSpec};
@@ -103,8 +103,7 @@ impl KilnApp {
         if self.busy || self.agent_busy || self.packages.running {
             return;
         }
-        if let Err(e) = self.save_changes() {
-            self.error = Some(e.to_string());
+        if !self.save_first() {
             return;
         }
         let root = self.project.as_ref().map(|p| p.root().to_path_buf());
@@ -114,7 +113,11 @@ impl KilnApp {
             .any(|a| a == "--upload-port")
             .then(|| (self.selected_port.clone(), self.studio.cfg.selected.clone()));
         let (tx, rx) = channel();
-        let job = self.jobs.start(JobKind::Other);
+        let job = self.jobs.start(if bound.is_some() {
+            JobKind::Upload
+        } else {
+            JobKind::Other
+        });
         let sim = match &task {
             Task::Simulate(path) => Some(path.clone()),
             _ => None,
@@ -297,7 +300,7 @@ impl KilnApp {
                     );
                     ui.label(&menu.option_label);
                     ui.push_id((&board, &menu.option), |ui| {
-                        combo("board-option")
+                        combo("board-option", "Board option")
                             .width((ui.available_width() - SPACE_MD).max(0.0))
                             .selected_text(label)
                             .show_ui(ui, |ui| {
@@ -523,15 +526,18 @@ impl KilnApp {
                 if text_button(ui, "Verify sketch", ButtonKind::Secondary, true).clicked() {
                     self.run_build(false);
                 }
-                ui.add(
+                crate::components::number(
+                    ui,
+                    "Voltage on A0",
                     egui::DragValue::new(&mut self.bench.analog)
                         .range(0..=1023)
                         .prefix("A0  "),
                 );
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.bench.expected)
-                        .desired_width(180.)
-                        .hint_text("Expected serial text (optional)"),
+                field(
+                    ui,
+                    &mut self.bench.expected,
+                    "Expected serial text (optional)",
+                    180.0,
                 );
                 if text_button(
                     ui,
@@ -571,11 +577,7 @@ impl KilnApp {
         let env = self.selected_environment.clone();
         ui.horizontal_wrapped(|ui| {
             ui.strong(format!("PlatformIO · {env}"));
-            ui.add(
-                egui::TextEdit::singleline(&mut self.bench.filter)
-                    .desired_width(140.)
-                    .hint_text("Suite filter (optional)"),
-            );
+            field(ui, &mut self.bench.filter, "Suite filter (optional)", 140.0);
             for (label, flag) in [
                 ("List tests", Some("--list-tests")),
                 ("Build tests", Some("--without-uploading")),

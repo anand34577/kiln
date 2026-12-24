@@ -10,6 +10,7 @@ name = "kiln"
 path = "src/main.rs"
 
 [dependencies]
+dunce.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 egui.workspace = true
@@ -44,7 +45,8 @@ tracing-subscriber.workspace = true
 
 tempfile = "3"
 keyring = "4.2"
-rumqttc = "0.25.1"
+rustls-platform-verifier = "0.7"
+tokio-rustls = "0.26"
 chrono.workspace = true
 uuid.workspace = true
 

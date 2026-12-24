@@ -68,6 +68,16 @@ impl CommandSpec {
                 }
             }
         }
+        // Compilers also write to the temporary folder, so it needs a plain path.
+        let temp = std::env::temp_dir();
+        if !kiln_core::plain::is_plain(&temp) {
+            let temp = kiln_core::plain::place(&temp, "temp");
+            if std::fs::create_dir_all(&temp).is_ok() {
+                for name in ["TEMP", "TMP"] {
+                    env.insert(name.into(), temp.to_string_lossy().into_owned());
+                }
+            }
+        }
         Self {
             program,
             args: Vec::new(),
@@ -183,8 +193,11 @@ pub async fn run_streaming(
         program: spec.program.display().to_string(),
         message: "stderr was not captured".into(),
     })?;
-    let mut stdout_lines = BufReader::new(stdout).lines();
-    let mut stderr_lines = BufReader::new(stderr).lines();
+    // Bytes, not text: a compiler repeats whatever the source holds, and one
+    // character in an older encoding must not end the build. The buffers live
+    // outside the loop, so a line read in parts is never lost.
+    let (mut stdout, mut stderr) = (BufReader::new(stdout), BufReader::new(stderr));
+    let (mut stdout_line, mut stderr_line) = (Vec::new(), Vec::new());
     let mut stdout_open = true;
     let mut stderr_open = true;
     let mut waited = false;
@@ -197,19 +210,13 @@ pub async fn run_streaming(
                 let _ = child.kill().await;
                 return Err(BuildError::Cancelled);
             }
-            line = stdout_lines.next_line(), if stdout_open => {
-                match line {
-                    Ok(Some(line)) => record_line(&job, &mut output, OutputStream::Stdout, line),
-                    Ok(None) => stdout_open = false,
-                    Err(error) => return Err(BuildError::Io(error)),
-                }
+            read = stdout.read_until(b'\n', &mut stdout_line), if stdout_open => {
+                stdout_open = read? > 0;
+                record_line(&job, &mut output, OutputStream::Stdout, &mut stdout_line);
             }
-            line = stderr_lines.next_line(), if stderr_open => {
-                match line {
-                    Ok(Some(line)) => record_line(&job, &mut output, OutputStream::Stderr, line),
-                    Ok(None) => stderr_open = false,
-                    Err(error) => return Err(BuildError::Io(error)),
-                }
+            read = stderr.read_until(b'\n', &mut stderr_line), if stderr_open => {
+                stderr_open = read? > 0;
+                record_line(&job, &mut output, OutputStream::Stderr, &mut stderr_line);
             }
             result = child.wait(), if !waited => {
                 waited = true;
@@ -231,17 +238,54 @@ pub async fn run_streaming(
     })
 }
 
-fn record_line(job: &Option<JobHandle>, output: &mut String, stream: OutputStream, line: String) {
-    if let Some(job) = job {
-        job.output(stream, line.clone());
+/// Add one finished line and empty its buffer for the next.
+fn record_line(
+    job: &Option<JobHandle>,
+    output: &mut String,
+    stream: OutputStream,
+    bytes: &mut Vec<u8>,
+) {
+    if bytes.is_empty() {
+        return;
     }
-    output.push_str(&line);
+    let line = kiln_core::text::decode(bytes);
+    bytes.clear();
+    let line = line.strip_suffix('\n').unwrap_or(&line);
+    let line = line.strip_suffix('\r').unwrap_or(line);
+    output.push_str(line);
     output.push('\n');
+    if let Some(job) = job {
+        job.output(stream, line.to_owned());
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_line_in_an_older_encoding_is_shown() {
+        let (mut output, mut bytes) = (String::new(), b"a.h:2:2: error: 25\xb0C\r\n".to_vec());
+        record_line(&None, &mut output, OutputStream::Stderr, &mut bytes);
+        record_line(&None, &mut output, OutputStream::Stderr, &mut bytes);
+        assert_eq!(output, "a.h:2:2: error: 25°C\n");
+    }
+
+    #[tokio::test]
+    async fn output_that_is_not_utf8_does_not_end_the_program() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("message.txt");
+        std::fs::write(&file, b"first\ncaf\xe9\nlast").unwrap();
+        let file = file.to_string_lossy().into_owned();
+        let spec = if cfg!(windows) {
+            CommandSpec::new("cmd").args(["/C", "type", &file])
+        } else {
+            CommandSpec::new("cat").arg(&file)
+        };
+        let result = run_capture(&spec).await.unwrap();
+        assert!(result.success);
+        assert_eq!(result.output, "first\ncafé\nlast\n");
+    }
 
     #[tokio::test]
     async fn captures_stdout_and_stderr_without_a_shell() {

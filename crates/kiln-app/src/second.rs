@@ -1,6 +1,6 @@
 use crate::{
     app::KilnApp,
-    components::{combo, text_button, ButtonKind},
+    components::{combo, field, text_button, ButtonKind},
     monitor::Monitor,
     theme::{SPACE_SM, SPACE_XS},
     toast::TargetEvent,
@@ -17,7 +17,7 @@ pub(crate) struct Second {
     baud: u32,
     monitor: Monitor,
     input: String,
-    expanded: bool,
+    pub(crate) expanded: bool,
 }
 impl Second {
     pub fn connected(&self) -> bool {
@@ -103,6 +103,10 @@ impl KilnApp {
         if b.connected() {
             b.expanded = true;
         }
+        // The row would take room from the log that most people never use.
+        if !b.expanded && b.primary.is_none() {
+            return;
+        }
         egui::Frame::new()
             .inner_margin(egui::Margin::symmetric(SPACE_SM as i8, SPACE_XS as i8))
             .show(ui, |ui| {
@@ -112,21 +116,6 @@ impl KilnApp {
                         button(ui, &mut b.primary, "A", &mut self.error)
                     });
                     ui.separator();
-                    if !b.connected() {
-                        let label = if b.expanded {
-                            "Hide second board"
-                        } else {
-                            "Second board (optional)"
-                        };
-                        if text_button(ui, label, ButtonKind::Quiet, true)
-                            .on_hover_text(
-                                "Monitor a second physical board on a different COM port. Not used for uploads.",
-                            )
-                            .clicked()
-                        {
-                            b.expanded = !b.expanded;
-                        }
-                    }
                     if b.expanded || b.connected() {
                         ui.label("Second board").on_hover_text(
                             "Optional independent monitor for a second physical board. Not used for uploads.",
@@ -140,7 +129,7 @@ impl KilnApp {
                                 button(ui, &mut b.secondary, "B", &mut self.error);
                             }
                         } else {
-                            combo("second-port")
+                            combo("second-port", "Port of the second board")
                                 .width(88.0)
                                 .selected_text(if b.port.is_empty() { "Port" } else { &b.port })
                                 .show_ui(ui, |ui| {
@@ -150,7 +139,9 @@ impl KilnApp {
                                         }
                                     }
                                 });
-                            ui.add(
+                            crate::components::number(
+                                ui,
+                                "Speed of the second board",
                                 egui::DragValue::new(&mut b.baud)
                                     .range(1..=4_000_000)
                                     .suffix(" baud"),
@@ -179,11 +170,7 @@ impl KilnApp {
                 .frame(egui::Frame::new().inner_margin(egui::Margin::same(SPACE_SM as i8)))
                 .show(ui, |ui| {
                     ui.horizontal_wrapped(|ui| {
-                        ui.add(
-                            egui::TextEdit::singleline(&mut b.input)
-                                .desired_width(120.)
-                                .hint_text("Second board"),
-                        );
+                        field(ui, &mut b.input, "Send to the second board", 160.0);
                         if text_button(ui, "Send LF", ButtonKind::Secondary, true).clicked() {
                             if let Err(e) = s.write(format!("{}\n", b.input).into_bytes()) {
                                 self.error = Some(e.to_string());

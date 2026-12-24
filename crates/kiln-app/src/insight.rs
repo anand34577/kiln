@@ -221,6 +221,7 @@ fn analyse(registry: &ToolRegistry) -> Analysis {
 }
 
 /// A remark about one line of the open file.
+#[derive(Clone)]
 pub(crate) struct Mark {
     pub line: usize,
     pub column: Option<usize>,
@@ -1415,58 +1416,61 @@ impl KilnApp {
                 if beside {
                     ui.set_min_height(ui.available_height());
                 }
-                ui.spacing_mut().item_spacing.y = 3.0;
-                ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new(&crash.reason)
-                            .font(semibold(TEXT_BODY))
-                            .color(colors.text),
-                    );
-                    let layout = egui::Layout::right_to_left(egui::Align::Center);
-                    ui.with_layout(layout, |ui| {
-                        keep = !icon_button(ui, Icon::Close, false, "Dismiss").clicked();
-                        ask = text_button(ui, "Ask assistant", ButtonKind::Quiet, true).clicked();
-                    });
-                });
-                ui.add(
-                    Label::new(
-                        RichText::new(&crash.meaning)
-                            .size(TEXT_SMALL)
-                            .color(colors.text_secondary),
-                    )
-                    .wrap(),
-                );
-                if let Some(reason) = &crash.unresolved {
-                    hint(ui, reason);
-                }
-                // Without names there is nothing to choose between.
-                if crash.unresolved.is_some() {
-                    return;
-                }
-                let rows = ScrollArea::vertical()
-                    .id_salt("crash-frames")
-                    .max_height(if beside {
-                        f32::INFINITY
-                    } else {
-                        // Leave the log a few lines.
-                        (ui.available_height() - 60.0).clamp(28.0, 72.0)
-                    })
-                    .auto_shrink([false, true]);
-                rows.show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = 0.0;
-                    for (index, frame) in crash.frames.iter().enumerate() {
-                        let name = frame.function.as_deref().unwrap_or("unknown function");
-                        let place = match (&frame.path, frame.line) {
-                            (Some(path), Some(line)) => format!("{path}:{line}"),
-                            _ => format!("0x{:08x}", frame.address),
-                        };
-                        ui.push_id(index, |ui| {
-                            if crate::views::menu_row(ui, name, &place, false) {
-                                jump = frame.path.clone().zip(frame.line);
+                let room = if beside {
+                    ui.available_height()
+                } else {
+                    (ui.available_height() * 0.6).max(60.0)
+                };
+                ScrollArea::vertical()
+                    .id_salt("crash-report")
+                    .max_height(room)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = 3.0;
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(&crash.reason)
+                                    .font(semibold(TEXT_BODY))
+                                    .color(colors.text),
+                            );
+                            let layout = egui::Layout::right_to_left(egui::Align::Center);
+                            ui.with_layout(layout, |ui| {
+                                keep = !icon_button(ui, Icon::Close, false, "Dismiss").clicked();
+                                ask = text_button(ui, "Ask assistant", ButtonKind::Quiet, true)
+                                    .clicked();
+                            });
+                        });
+                        ui.add(
+                            Label::new(
+                                RichText::new(&crash.meaning)
+                                    .size(TEXT_SMALL)
+                                    .color(colors.text_secondary),
+                            )
+                            .wrap(),
+                        );
+                        if let Some(reason) = &crash.unresolved {
+                            hint(ui, reason);
+                        }
+                        // Without names there is nothing to choose between.
+                        if crash.unresolved.is_some() {
+                            return;
+                        }
+                        ui.scope(|ui| {
+                            ui.spacing_mut().item_spacing.y = 0.0;
+                            for (index, frame) in crash.frames.iter().enumerate() {
+                                let name = frame.function.as_deref().unwrap_or("unknown function");
+                                let place = match (&frame.path, frame.line) {
+                                    (Some(path), Some(line)) => format!("{path}:{line}"),
+                                    _ => format!("0x{:08x}", frame.address),
+                                };
+                                ui.push_id(index, |ui| {
+                                    if crate::views::menu_row(ui, name, &place, false) {
+                                        jump = frame.path.clone().zip(frame.line);
+                                    }
+                                });
                             }
                         });
-                    }
-                });
+                    });
             });
         if keep {
             self.insight.crash = Some(crash);
@@ -1535,8 +1539,14 @@ impl KilnApp {
                         ui.label(RichText::new(error).color(colors.error));
                     }
                     Some(Ok(checks)) => {
+                        let mut wanted = None;
                         for check in checks {
-                            check_row(ui, &colors, check);
+                            if check_row(ui, &colors, check) {
+                                wanted = Remedy::of(check);
+                            }
+                        }
+                        if let Some(remedy) = wanted {
+                            app.apply_remedy(remedy);
                         }
                     }
                 }
@@ -1557,7 +1567,62 @@ impl KilnApp {
     }
 }
 
-fn check_row(ui: &mut Ui, colors: &Palette, check: &Check) {
+/// What a button beside a failed check does.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Remedy {
+    InstallBoard,
+    ChooseBoard,
+    Preferences(crate::dialogs::SettingsPage),
+    Pins,
+}
+
+impl Remedy {
+    fn of(check: &Check) -> Option<Self> {
+        use crate::dialogs::SettingsPage;
+        if check.health == Health::Good {
+            return None;
+        }
+        match check.name {
+            "Board" if check.detail.ends_with("is not installed.") => Some(Self::InstallBoard),
+            "Board" | "Port" => Some(Self::ChooseBoard),
+            "Arduino CLI" | "PlatformIO" => Some(Self::Preferences(SettingsPage::Tools)),
+            "Permission" => Some(Self::Preferences(SettingsPage::Build)),
+            "Pins" => Some(Self::Pins),
+            _ => None,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::InstallBoard => "Install",
+            Self::ChooseBoard => "Open Boards",
+            Self::Preferences(_) => "Open Preferences",
+            Self::Pins => "Open Pins",
+        }
+    }
+}
+
+impl KilnApp {
+    fn apply_remedy(&mut self, remedy: Remedy) {
+        self.insight.show_checks = false;
+        match remedy {
+            Remedy::InstallBoard => self.install_board_support(),
+            Remedy::ChooseBoard => {
+                self.show_activity(crate::app::Activity::Boards);
+                self.refresh_boards();
+            }
+            Remedy::Preferences(page) => {
+                self.open_settings();
+                self.settings_page = page;
+            }
+            Remedy::Pins => self.show_activity(crate::app::Activity::Pins),
+        }
+    }
+}
+
+/// True when the button that helps was pressed.
+fn check_row(ui: &mut Ui, colors: &Palette, check: &Check) -> bool {
+    let mut pressed = false;
     let tone = match check.health {
         Health::Good => colors.success,
         Health::Attention => colors.warning,
@@ -1587,9 +1652,14 @@ fn check_row(ui: &mut Ui, colors: &Palette, check: &Check) {
             if let Some(fix) = &check.fix {
                 ui.add(Label::new(RichText::new(fix).color(colors.text)).wrap());
             }
+            if let Some(remedy) = Remedy::of(check) {
+                ui.add_space(4.0);
+                pressed = text_button(ui, remedy.label(), ButtonKind::Secondary, true).clicked();
+            }
             ui.add_space(SPACE_SM);
         });
     });
+    pressed
 }
 
 fn rank(severity: DiagnosticSeverity) -> u8 {
@@ -1998,4 +2068,26 @@ mod tests {
         assert_eq!(bytes(1_234_567), "1,234,567");
         assert_eq!(bytes(999), "999");
     }
+}
+
+#[test]
+fn every_failed_check_offers_the_button_that_helps() {
+    use crate::dialogs::SettingsPage;
+    let of = |name, detail: &str, health| {
+        Remedy::of(&Check {
+            name,
+            health,
+            detail: detail.into(),
+            fix: None,
+        })
+    };
+    let bad = Health::Problem;
+    let missing = "Support for x is not installed.";
+    assert_eq!(of("Board", missing, bad), Some(Remedy::InstallBoard));
+    assert_eq!(of("Board", "None", bad), Some(Remedy::ChooseBoard));
+    assert_eq!(of("Port", "", Health::Attention), Some(Remedy::ChooseBoard));
+    let tools = Some(Remedy::Preferences(SettingsPage::Tools));
+    assert_eq!(of("Arduino CLI", "", bad), tools);
+    assert_eq!(of("Sketch", "", bad), None);
+    assert_eq!(of("Board", "", Health::Good), None);
 }

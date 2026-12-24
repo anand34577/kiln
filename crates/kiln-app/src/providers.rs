@@ -3,12 +3,12 @@
 
 use std::collections::HashMap;
 
-use egui::{FontId, RichText, TextEdit, Ui};
+use egui::{FontId, RichText, Ui};
 use kiln_agent::{keychain, AgentConfig, ProviderClient, ProviderConfig, ProviderKind};
 
 use crate::{
     app::{AppMessage, KilnApp},
-    components::{app_palette, field, inset, segmented, text_button, ButtonKind},
+    components::{app_palette, field, inset, secret_field, segmented, text_button, ButtonKind},
     dialogs::dialog,
     panels::hint,
     theme::{semibold, SPACE_MD, SPACE_SM, SPACE_XS, TEXT_BODY, TEXT_META, TEXT_SMALL},
@@ -112,25 +112,6 @@ impl Providers {
             ..Default::default()
         }
     }
-}
-
-/// A masked field for a secret.
-fn secret(ui: &mut Ui, text: &mut String, hint: &str, width: f32) -> egui::Response {
-    let colors = app_palette(ui);
-    ui.scope(|ui| {
-        ui.visuals_mut().widgets.inactive.bg_stroke = egui::Stroke::new(1.0, colors.border_strong);
-        ui.add(
-            TextEdit::singleline(text)
-                .password(true)
-                .hint_text(RichText::new(hint).color(colors.muted))
-                .desired_width(width)
-                .min_size(egui::vec2(0.0, 26.0))
-                .margin(egui::Margin::symmetric(10, 4))
-                .align(egui::Align2::LEFT_CENTER)
-                .font(FontId::proportional(TEXT_SMALL + 0.5)),
-        )
-    })
-    .inner
 }
 
 fn labelled(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui)) {
@@ -347,7 +328,7 @@ impl KilnApp {
                             if form.changing.as_ref() == Some(&provider.id) {
                                 ui.horizontal(|ui| {
                                     let width = ui.available_width() - 150.0;
-                                    secret(ui, &mut form.new_key, "Paste the key", width);
+                                    secret_field(ui, &mut form.new_key, "Paste the key", width);
                                     let filled = !form.new_key.trim().is_empty() && !working;
                                     if text_button(ui, "Save", ButtonKind::Primary, filled)
                                         .clicked()
@@ -418,7 +399,7 @@ impl KilnApp {
                         } else {
                             chosen.clone()
                         };
-                        crate::components::combo("form-models")
+                        crate::components::combo("form-models", "Model")
                             .selected_text(current)
                             .width(ui.available_width())
                             .show_ui(ui, |ui| {
@@ -436,7 +417,7 @@ impl KilnApp {
                         Preset::Local => "Usually not needed",
                         _ => "Saved in the system keychain",
                     };
-                    secret(ui, &mut form.key, example, f32::INFINITY);
+                    secret_field(ui, &mut form.key, example, f32::INFINITY);
                 });
                 hint(
                     ui,

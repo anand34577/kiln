@@ -5,7 +5,7 @@
 <p align="center">
   <a href="https://github.com/anand34577/kiln/actions/workflows/ci.yml"><img src="https://github.com/anand34577/kiln/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <img src="https://img.shields.io/badge/licence-GPL--3.0-blue" alt="Licence: GPL-3.0">
-  <img src="https://img.shields.io/badge/version-0.8.1-informational" alt="Version 0.8.1">
+  <img src="https://img.shields.io/badge/version-0.9.0-informational" alt="Version 0.9.0">
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey" alt="Windows, Linux and macOS">
 </p>
 
@@ -54,9 +54,9 @@ Take the files from [Releases](https://github.com/anand34577/kiln/releases).
 
 | Platform | File |
 | --- | --- |
-| Windows 10/11, 64-bit | `kiln-0.8.1-windows-x86_64-setup.exe` (installer) or `kiln-0.8.1-windows-x86_64.zip` (portable) |
-| Linux x86-64 | `kiln-0.8.1-linux-x86_64.tar.gz` |
-| macOS (Apple silicon) | `kiln-0.8.1-macos-aarch64.tar.gz` |
+| Windows 10/11, 64-bit | `kiln-0.9.0-windows-x86_64-setup.exe` (installer) or `kiln-0.9.0-windows-x86_64.zip` (portable) |
+| Linux x86-64 | `kiln-0.9.0-linux-x86_64.tar.gz` |
+| macOS (Apple silicon) | `kiln-0.9.0-macos-aarch64.tar.gz` |
 
 The installer needs no administrator rights and can add a desktop shortcut and a `PATH`
 entry; both are optional. Uninstalling keeps your settings and projects. The portable ZIP
@@ -129,6 +129,13 @@ complete ESP32 SDK.
 Kiln builds Arduino C++ projects for Raspberry Pi Pico, Pico W, Pico 2 and Pico 2 W.
 The Boards sidebar links to the matching MicroPython firmware and BOOTSEL instructions.
 To transfer or run MicroPython scripts, use [mpremote](https://docs.micropython.org/en/latest/reference/mpremote.html).
+
+Hold **Alt** and click for another caret, or press **Ctrl+D** to select the next same word.
+**Ctrl+Shift+[** folds a block and **Ctrl+Shift+]** opens it. When Git leaves a conflict in a
+file, a bar above the editor offers Keep mine, Keep theirs and Keep both. Formatting on save and
+code ligatures are off until you turn them on in **Preferences**.
+
+If a file changed both in Kiln and outside it, Kiln asks which version to keep.
 
 In a project, **Ctrl+P** opens a file by name. **Outline** (**Ctrl+Shift+O**) lists functions,
 types and variables in the current file or project. **Structure** below Explorer keeps the
@@ -251,6 +258,7 @@ kiln doctor --project path/to/project     # exit code 1 when it cannot build
 kiln pins --project path/to/project       # pins in use and any conflicts
 kiln memory --project path/to/project     # needs an earlier build
 kiln explain < build.log                  # compiler output or an ESP crash
+kiln ports                                # needs no project
 kiln call                                 # list the tools agents get
 kiln mcp --stdio --project path/to/project
 ```
@@ -308,5 +316,5 @@ The name and icon were chosen to stay independent of Arduino's trademarks.
   simulator has one, on a real compiled sketch.
 - Multiple monitors on two boards, log rotation, and matching a re-enumerated port by serial
   number are incomplete.
-- Multiple cursors, code folding and format on save are missing.
+- With a screen reader active, typing in files of 5,000 lines or more is slower.
 - The Linux and macOS packages have not been run by hand.

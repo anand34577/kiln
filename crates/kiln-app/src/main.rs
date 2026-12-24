@@ -3,14 +3,18 @@ mod assistant;
 mod bench;
 mod board_reference;
 mod clangd_setup;
+mod code_view;
 mod completion;
 mod components;
+mod conflict;
+mod cursors;
 mod debugger;
 mod dialogs;
 mod dock;
 mod editor;
 mod examples;
 mod firmware;
+mod first_upload;
 #[cfg(test)]
 mod gallery;
 mod history;
@@ -19,7 +23,9 @@ mod insight;
 mod lab;
 mod language;
 mod lines;
+mod merge;
 mod monitor;
+mod mqtt;
 mod operations;
 mod packages;
 mod panels;
@@ -51,9 +57,10 @@ use std::path::{Path, PathBuf};
 use anyhow::{anyhow, Context, Result};
 use app::KilnApp;
 use clap::{Args, Parser, Subcommand};
+use kiln_build::Target;
 use kiln_core::{EventBus, JobManager, Settings, SettingsStore};
 use kiln_mcp::{serve_stdio, ApprovalPolicy, ToolRegistry};
-use kiln_project::Project;
+use kiln_project::{Project, ProjectKind};
 use kiln_serial::{PortArbiter, SerialService};
 use serde_json::{json, Map, Value};
 
@@ -91,8 +98,8 @@ enum Command {
     Build(BuildArgs),
     /// List targets reported by the project's toolchain.
     Boards(ProjectArgs),
-    /// List detected serial ports.
-    Ports(ProjectArgs),
+    /// List detected serial ports. Needs no project.
+    Ports(PortsArgs),
     /// Check that the toolchain, board, port and sketch are ready.
     Doctor(ReportArgs),
     /// Show the pins a project uses and any conflicts.
@@ -107,14 +114,34 @@ enum Command {
 
 #[derive(Debug, Args)]
 struct ProjectArgs {
-    #[arg(long)]
+    #[arg(long, default_value = ".")]
     project: PathBuf,
+}
+
+#[derive(Debug, Args)]
+struct PortsArgs {
+    /// Not needed. Accepted so that older scripts keep working.
+    #[arg(long, hide = true)]
+    project: Option<PathBuf>,
+}
+
+/// The board to work for, instead of the one last chosen in the window.
+#[derive(Clone, Debug, Default, Args)]
+struct TargetArgs {
+    /// Arduino board, for example arduino:avr:uno.
+    #[arg(long, conflicts_with = "environment")]
+    fqbn: Option<String>,
+    /// PlatformIO environment.
+    #[arg(long)]
+    environment: Option<String>,
 }
 
 #[derive(Debug, Args)]
 struct ReportArgs {
     #[arg(long, default_value = ".")]
     project: PathBuf,
+    #[command(flatten)]
+    target: TargetArgs,
     /// Print JSON for scripts and agents.
     #[arg(long)]
     json: bool,
@@ -129,6 +156,8 @@ struct CallArgs {
     arguments: String,
     #[arg(long, default_value = ".")]
     project: PathBuf,
+    #[command(flatten)]
+    target: TargetArgs,
     /// Permit a dangerous tool, for example --allow upload. Repeatable.
     #[arg(long = "allow")]
     allow: Vec<String>,
@@ -138,6 +167,8 @@ struct CallArgs {
 struct McpArgs {
     #[arg(long)]
     project: PathBuf,
+    #[command(flatten)]
+    target: TargetArgs,
     /// Serve over stdio (the only transport in this milestone).
     #[arg(long)]
     stdio: bool,
@@ -173,7 +204,30 @@ struct BuildArgs {
     clean: bool,
 }
 
-fn main() -> Result<()> {
+fn main() -> std::process::ExitCode {
+    match run() {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("Error: {}", plain_chain(&error));
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
+/// An error and its causes in one line, without saying anything twice.
+fn plain_chain(error: &anyhow::Error) -> String {
+    let mut text = error.to_string();
+    for cause in error.chain().skip(1) {
+        let cause = cause.to_string();
+        // The system's own wording repeats the plain one before it.
+        if !text.contains(&cause) && !cause.contains("(os error") {
+            text = format!("{}: {cause}", text.trim_end_matches(['.', ':']));
+        }
+    }
+    text
+}
+
+fn run() -> Result<()> {
     let _ = tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -199,7 +253,7 @@ fn main() -> Result<()> {
         Some(Command::Boards(arguments)) => {
             runtime.block_on(run_query(arguments, "list_boards"))?
         }
-        Some(Command::Ports(arguments)) => runtime.block_on(run_query(arguments, "list_ports"))?,
+        Some(Command::Ports(arguments)) => list_ports(arguments)?,
         Some(Command::Doctor(arguments)) => runtime.block_on(report::doctor(arguments))?,
         Some(Command::Pins(arguments)) => report::pins(arguments)?,
         Some(Command::Memory(arguments)) => report::memory(arguments)?,
@@ -289,7 +343,7 @@ async fn run_mcp(arguments: McpArgs) -> Result<()> {
     if !arguments.stdio {
         return Err(anyhow!("kiln mcp currently requires --stdio"));
     }
-    let registry = make_registry(&arguments.project, arguments.allow)?;
+    let registry = make_registry(&arguments.project, &arguments.target, arguments.allow)?;
     serve_stdio(registry).await?;
     Ok(())
 }
@@ -300,7 +354,7 @@ async fn run_build(arguments: BuildArgs) -> Result<()> {
     } else {
         Vec::new()
     };
-    let registry = make_registry(&arguments.project, allow)?;
+    let registry = make_registry(&arguments.project, &TargetArgs::default(), allow)?;
     let mut compile_arguments = Map::new();
     insert_option(&mut compile_arguments, "fqbn", arguments.fqbn);
     insert_option(&mut compile_arguments, "environment", arguments.environment);
@@ -337,7 +391,7 @@ fn ensure_success(result: &Value, action: &str) -> Result<()> {
 }
 
 async fn run_query(arguments: ProjectArgs, tool: &str) -> Result<()> {
-    let registry = make_registry(&arguments.project, Vec::new())?;
+    let registry = make_registry(&arguments.project, &TargetArgs::default(), Vec::new())?;
     let result = registry.call(tool, json!({})).await?;
     println!("{}", serde_json::to_string_pretty(&result)?);
     Ok(())
@@ -352,7 +406,7 @@ async fn run_call(arguments: CallArgs) -> Result<()> {
     };
     let values: Value = serde_json::from_str(&arguments.arguments)
         .context("the arguments must be a JSON object, for example '{\"path\": \"Blink.ino\"}'")?;
-    let registry = make_registry(&arguments.project, arguments.allow)?;
+    let registry = make_registry(&arguments.project, &arguments.target, arguments.allow)?;
     let result = registry.call(&tool, values).await?;
     println!("{}", serde_json::to_string_pretty(&result)?);
     if result.get("success").is_some() {
@@ -361,20 +415,39 @@ async fn run_call(arguments: CallArgs) -> Result<()> {
     Ok(())
 }
 
-fn make_registry(project: &Path, allow: Vec<String>) -> Result<ToolRegistry> {
+fn list_ports(_: PortsArgs) -> Result<()> {
+    println!("{}", serde_json::to_string_pretty(&kiln_mcp::port_list()?)?);
+    Ok(())
+}
+
+fn make_registry(project: &Path, target: &TargetArgs, allow: Vec<String>) -> Result<ToolRegistry> {
     let settings_store = SettingsStore::platform_default()?;
     let settings = settings_store.load()?;
-    let project = Project::open(project)?;
+    let project = Project::open(project)
+        .with_context(|| format!("Could not open the project folder {}", project.display()))?;
+    let chosen = match (project.kind(), &target.fqbn, &target.environment) {
+        (_, None, None) => None,
+        (ProjectKind::Arduino, Some(board), _) => Some(Target::arduino(board, board)),
+        (ProjectKind::PlatformIo, _, Some(name)) => Some(Target::platformio(name)),
+        (ProjectKind::Arduino, ..) => return Err(anyhow!("Choose an Arduino board with --fqbn.")),
+        (ProjectKind::PlatformIo, ..) => {
+            return Err(anyhow!(
+                "Choose a PlatformIO environment with --environment."
+            ))
+        }
+        (ProjectKind::MicroPython, ..) => {
+            return Err(anyhow!("A MicroPython project has no board to choose."))
+        }
+    };
     let events = EventBus::default();
     let jobs = JobManager::new(events);
     let arbiter = PortArbiter::new(SerialService::default());
-    Ok(ToolRegistry::new(
-        project,
-        &settings,
-        jobs,
-        arbiter,
-        ApprovalPolicy::with_allowed(allow),
-    ))
+    let policy = ApprovalPolicy::with_allowed(allow);
+    let registry = ToolRegistry::new(project, &settings, jobs, arbiter, policy);
+    if let Some(chosen) = chosen {
+        registry.set_defaults(chosen, None)?;
+    }
+    Ok(registry)
 }
 
 fn insert_option(arguments: &mut Map<String, Value>, key: &str, value: Option<String>) {
@@ -433,4 +506,33 @@ fn reviewed_upload_flags_require_explicit_upload() {
         "example"
     ])
     .is_err());
+}
+
+#[test]
+fn an_error_says_everything_once() {
+    let inner = std::io::Error::other("The folder does not exist.");
+    let error = anyhow::Error::new(inner).context("Could not open the project folder x");
+    assert_eq!(
+        plain_chain(&error),
+        "Could not open the project folder x: The folder does not exist."
+    );
+    let same = anyhow!("The port is busy.").context("Upload failed. The port is busy.");
+    assert_eq!(plain_chain(&same), "Upload failed. The port is busy.");
+}
+
+#[test]
+fn every_report_takes_a_board_and_ports_needs_no_project() {
+    for command in ["doctor", "pins", "memory", "explain", "call", "mcp"] {
+        let line = [
+            "kiln",
+            command,
+            "--project",
+            ".",
+            "--fqbn",
+            "arduino:avr:uno",
+        ];
+        assert!(Cli::try_parse_from(line).is_ok(), "{command}");
+    }
+    assert!(Cli::try_parse_from(["kiln", "ports"]).is_ok());
+    assert!(Cli::try_parse_from(["kiln", "ports", "--project", "."]).is_ok());
 }

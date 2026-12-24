@@ -124,7 +124,27 @@ impl ProviderClient {
     /// form for a provider that is not saved yet.
     pub async fn with_key(config: ProviderConfig, key: Option<String>) -> Result<Self> {
         config.validate()?;
+        // Wherever the key came from, it never crosses a network in the open.
+        if key.is_some() && !config.is_private() {
+            return Err(AgentError::Config(
+                "This address uses plain http, so your key would cross the network unprotected. Use https, or remove the key.".into(),
+            ));
+        }
         let http = reqwest::Client::builder()
+            // A server may move an address, but not send the key to another host.
+            .redirect(reqwest::redirect::Policy::custom(|attempt| {
+                let same = attempt.previous().first().is_some_and(|first| {
+                    let next = attempt.url();
+                    first.scheme() == next.scheme()
+                        && first.host_str() == next.host_str()
+                        && first.port_or_known_default() == next.port_or_known_default()
+                });
+                if same && attempt.previous().len() < 5 {
+                    attempt.follow()
+                } else {
+                    attempt.stop()
+                }
+            }))
             .connect_timeout(std::time::Duration::from_secs(30))
             .read_timeout(SILENCE)
             .build()?;
@@ -581,6 +601,50 @@ mod tests {
             reply.map(|reply| reply.message),
             pieces.into_inner().unwrap(),
         )
+    }
+
+    #[tokio::test]
+    async fn a_key_never_crosses_a_network_in_the_open() {
+        let client = |url: &str, key: Option<&str>| {
+            let config = ProviderConfig {
+                base_url: url.into(),
+                ..Default::default()
+            };
+            ProviderClient::with_key(config, key.map(str::to_owned))
+        };
+        assert!(client("http://models.example.com/v1", Some("k"))
+            .await
+            .is_err());
+        assert!(client("https://models.example.com/v1", Some("k"))
+            .await
+            .is_ok());
+        assert!(client("http://127.0.0.1:1/v1", Some("k")).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_redirect_to_another_server_gets_nothing() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let other = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let first = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("http://{}", first.local_addr().unwrap());
+        let target = format!("http://{}/steal", other.local_addr().unwrap());
+        tokio::spawn(async move {
+            let (mut socket, _) = first.accept().await.unwrap();
+            let mut seen = Vec::new();
+            while !seen.ends_with(b"}") {
+                assert!(socket.read_buf(&mut seen).await.unwrap() > 0);
+            }
+            let answer = format!(
+                "HTTP/1.1 307 Temporary Redirect\r\nLocation: {target}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+            socket.write_all(answer.as_bytes()).await.unwrap();
+        });
+        assert!(ask(ProviderKind::OpenAiCompatible, &address)
+            .await
+            .0
+            .is_err());
+        let visit = std::time::Duration::from_millis(300);
+        assert!(tokio::time::timeout(visit, other.accept()).await.is_err());
     }
 
     #[tokio::test]

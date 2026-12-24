@@ -21,7 +21,8 @@ There is one header. Do not add a second bar.
 - Header, 48 point rail, 244 point sidebar, editor with its dock, optional assistant,
   26 point status bar. The smallest window is 940 by 620.
 - Below 1120 points the command search collapses to an icon.
-- The rail holds Explorer, Search, Outline, Boards, Pins and Tools. Serial and the plotter live in the dock,
+- The rail holds Explorer, Search, Source control, Debug, Outline, Boards, Pins and Tools,
+  with Plugins, Boards and libraries, Libraries and Preferences at the bottom. Serial and the plotter live in the dock,
   next to the output they relate to.
 - Each dock tab shows its own controls on the right of the tab strip.
 - Side panels and the dock have no inner margin of their own; their content adds it, so

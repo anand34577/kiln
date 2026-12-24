@@ -1,11 +1,49 @@
 use crate::app::KilnApp;
 use crate::{
-    components::{text_button, ButtonKind},
-    theme::{semibold, SPACE_MD, SPACE_SM, SPACE_XS, TEXT_SMALL},
+    components::{text_at, text_button, ButtonKind},
+    theme::{semibold, SPACE_MD, SPACE_SM, SPACE_XS, TEXT_BODY, TEXT_SMALL},
 };
 use egui::{RichText, Ui};
 pub use kiln_insight::templates::EXAMPLES;
 use kiln_project::Project;
+/// One starter: its name, what it does and which parts it needs.
+fn starter_card(ui: &mut Ui, name: &str, description: &str, first: bool) -> bool {
+    let colors = crate::components::app_palette(ui);
+    let spoken = format!("{name}. {description}");
+    let (rect, response) = crate::components::list_row(ui, 48.0, false, &spoken);
+    let left = rect.left() + SPACE_SM;
+    let width = rect.width() - SPACE_SM * 2.0;
+    let title = text_at(
+        ui.painter(),
+        egui::pos2(left, rect.top() + 15.0),
+        egui::Align2::LEFT_CENTER,
+        name,
+        semibold(TEXT_BODY),
+        colors.text,
+        width,
+    );
+    if first {
+        text_at(
+            ui.painter(),
+            egui::pos2(title.right() + SPACE_SM, rect.top() + 15.0),
+            egui::Align2::LEFT_CENTER,
+            "Start here",
+            egui::FontId::proportional(TEXT_SMALL),
+            colors.accent,
+            width - title.width(),
+        );
+    }
+    text_at(
+        ui.painter(),
+        egui::pos2(left, rect.top() + 34.0),
+        egui::Align2::LEFT_CENTER,
+        description,
+        egui::FontId::proportional(TEXT_SMALL),
+        colors.text_secondary,
+        width,
+    );
+    response.on_hover_text(description).clicked()
+}
 impl KilnApp {
     pub(crate) fn starter_grid(&mut self, ui: &mut Ui) {
         let colors = crate::theme::palette(self.settings.theme);
@@ -21,26 +59,30 @@ impl KilnApp {
                 .color(colors.text_secondary),
         );
         ui.add_space(SPACE_MD);
-        // Rows of chips need air between them, not only between columns.
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = egui::vec2(SPACE_SM, SPACE_SM);
-            for &(name, description, code) in EXAMPLES {
-                if text_button(ui, name, ButtonKind::Secondary, true)
-                    .on_hover_text(description)
-                    .clicked()
-                {
-                    if let Err(e) = self.new_starter(name, code) {
-                        self.error = Some(e.to_string());
+        let columns = if ui.available_width() < 700.0 { 2 } else { 3 };
+        let mut chosen = None;
+        for (row, starters) in EXAMPLES.chunks(columns).enumerate() {
+            ui.columns(columns, |cells| {
+                for (index, (ui, starter)) in cells.iter_mut().zip(starters).enumerate() {
+                    if starter_card(ui, starter.0, starter.1, row + index == 0) {
+                        chosen = Some((starter.0, starter.2));
                     }
                 }
+            });
+            ui.add_space(SPACE_XS);
+        }
+        if let Some((name, code)) = chosen {
+            if let Err(e) = self.new_starter(name, code) {
+                self.error = Some(e.to_string());
             }
-            if text_button(ui, "Library examples…", ButtonKind::Secondary, true)
-                .on_hover_text("Examples that came with the installed libraries")
-                .clicked()
-            {
-                self.open_examples();
-            }
-        });
+        }
+        ui.add_space(SPACE_SM);
+        if text_button(ui, "Library examples…", ButtonKind::Secondary, true)
+            .on_hover_text("Examples that came with the installed libraries")
+            .clicked()
+        {
+            self.open_examples();
+        }
     }
     pub(crate) fn new_starter(&mut self, name: &str, code: &str) -> anyhow::Result<()> {
         let temp = tempfile::tempdir()?;

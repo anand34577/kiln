@@ -9,7 +9,7 @@ use kiln_build::{
 };
 use kiln_core::{JobKind, JobManager, Settings};
 use kiln_insight::{explain::explain, source::search};
-use kiln_project::{EditOrigin, EditorService, Project, ProjectKind};
+use kiln_project::{EditOrigin, EditorService, Guard, Project, ProjectKind};
 use kiln_serial::{available_ports, PortArbiter};
 use serde_json::{json, Map, Value};
 
@@ -26,6 +26,15 @@ mod workbench;
 
 const MAX_FILE_BYTES: u64 = 2_000_000;
 const MAX_LOG_CHARS: usize = 32_768;
+/// What `--allow` calls edits to files that decide what a build runs.
+pub const BUILD_CONFIG: &str = "edit_build_config";
+
+fn changes_build_config(project: &Project, tool: &str, arguments: &Value) -> bool {
+    matches!(tool, "write_file" | "create_file" | "edit_file")
+        && arguments["path"]
+            .as_str()
+            .is_some_and(|path| project.guard(path) == Guard::BuildConfig)
+}
 
 /// Transport-independent tools shared by MCP and the built-in agent.
 #[derive(Clone)]
@@ -46,6 +55,21 @@ pub struct ToolRegistry {
     changes: Arc<Mutex<Vec<Change>>>,
     /// Edits are kept for review instead of written.
     proposing: bool,
+}
+
+/// The serial ports, each with its USB identity when that names one device.
+pub fn port_list() -> Result<Value, ToolError> {
+    let ports = available_ports()?;
+    let rows: Vec<_> = ports
+        .iter()
+        .map(|p| {
+            let mut value = json!(p);
+            value["usb_id"] = json!(kiln_serial::identity::identity(p)
+                .filter(|k| kiln_serial::identity::unique(&ports, k).is_some()));
+            value
+        })
+        .collect();
+    Ok(json!({ "ports": rows }))
 }
 
 impl ToolRegistry {
@@ -151,6 +175,16 @@ impl ToolRegistry {
             .find(|definition| definition.name == name)
             .ok_or_else(|| ToolError::UnknownTool(name.to_string()))?;
         self.policy.authorize(&definition)?;
+        // Edits that change what a build runs are the user's decision. A
+        // proposal is reviewed before it is written, so it needs no question.
+        if !self.proposing
+            && changes_build_config(&self.project, name, &arguments)
+            && !self.policy.allowed_dangerous.contains(BUILD_CONFIG)
+        {
+            return Err(ToolError::ApprovalRequired(format!(
+                "{name} on a build configuration file (--allow {BUILD_CONFIG})"
+            )));
+        }
         self.run(name, arguments).await
     }
 
@@ -203,7 +237,7 @@ impl ToolRegistry {
             "get_build_log" => self.get_build_log(),
             "get_size_report" => self.get_size_report(),
             "list_boards" => self.list_boards().await,
-            "list_ports" => self.list_ports(),
+            "list_ports" => port_list(),
             "serial_read" => self.serial_read(&arguments).await,
             "write_file" => self.write_file(&arguments, false),
             "create_file" => self.write_file(&arguments, true),
@@ -306,20 +340,6 @@ impl ToolRegistry {
         let backend = self.backend()?;
         let targets = backend.targets(self.project.root()).await?;
         Ok(json!({ "targets": targets }))
-    }
-
-    fn list_ports(&self) -> Result<Value, ToolError> {
-        let ports = available_ports()?;
-        let rows = ports
-            .iter()
-            .map(|p| {
-                let mut value = json!(p);
-                value["usb_id"] = json!(kiln_serial::identity::identity(p)
-                    .filter(|k| kiln_serial::identity::unique(&ports, k).is_some()));
-                value
-            })
-            .collect::<Vec<_>>();
-        Ok(json!({"ports":rows}))
     }
 
     async fn serial_read(&self, arguments: &Map<String, Value>) -> Result<Value, ToolError> {
@@ -596,6 +616,7 @@ impl ToolRegistry {
 
     fn delete_file(&self, arguments: &Map<String, Value>) -> Result<Value, ToolError> {
         let relative = required_path(arguments, "path")?;
+        self.refuse_protected(&relative)?;
         if self.lock_editors()?.contains(&relative) {
             return Err(ToolError::InvalidArguments(
                 "close the file in the editor before deleting it".into(),
@@ -702,6 +723,13 @@ impl ToolRegistry {
             .ok_or_else(|| ToolError::Internal(format!("no backend for {:?}", self.project.kind())))
     }
 
+    fn refuse_protected(&self, relative: &Path) -> Result<(), ToolError> {
+        if self.project.guard(relative) == Guard::Protected {
+            return Err(kiln_project::ProjectError::Protected(path_string(relative)).into());
+        }
+        Ok(())
+    }
+
     fn current_text(&self, relative: &Path) -> Result<String, ToolError> {
         if let Some(text) = self.proposed_text(relative) {
             return Ok(text);
@@ -724,6 +752,7 @@ impl ToolRegistry {
         if relative.as_os_str().is_empty() {
             return Err(ToolError::InvalidArguments("path cannot be empty".into()));
         }
+        self.refuse_protected(relative)?;
         let path = self.project.resolve(relative)?;
         let before = self.text_now(relative);
         if before.is_none() && path.exists() {
@@ -1141,6 +1170,39 @@ mod tests {
             )
             .await
             .is_err());
+    }
+
+    #[tokio::test]
+    async fn tools_cannot_plant_programs_that_run_later() {
+        let directory = tempfile::tempdir().unwrap();
+        let project = Project::create_arduino(directory.path(), "Blink").unwrap();
+        std::fs::create_dir_all(project.root().join(".git/hooks")).unwrap();
+        let registry = registry(
+            project.clone(),
+            ApprovalPolicy::with_allowed(["delete_file"]),
+        );
+        let hook = json!({"path": ".git/hooks/post-commit", "content": "#!/bin/sh"});
+        for tool in ["write_file", "create_file"] {
+            assert!(registry.call(tool, hook.clone()).await.is_err());
+            // Not even with approval: the file would run without another question.
+            assert!(registry.call_approved(tool, hook.clone()).await.is_err());
+            assert!(registry.proposing().call(tool, hook.clone()).await.is_err());
+        }
+        std::fs::write(project.root().join(".git/config"), "").unwrap();
+        let config = json!({"path": ".git/config"});
+        assert!(registry.call("delete_file", config).await.is_err());
+
+        let ini = json!({"path": "platformio.ini", "content": "[env:a]\nextra_scripts = x.py"});
+        assert!(matches!(
+            registry.call("write_file", ini.clone()).await,
+            Err(ToolError::ApprovalRequired(_))
+        ));
+        assert!(!project.root().join("platformio.ini").exists());
+        let proposing = registry.proposing();
+        proposing.call("write_file", ini.clone()).await.unwrap();
+        assert!(!project.root().join("platformio.ini").exists());
+        registry.call_approved("write_file", ini).await.unwrap();
+        assert!(project.root().join("platformio.ini").exists());
     }
 
     #[tokio::test]

@@ -1,6 +1,6 @@
 use crate::{
-    app::{Activity, ConsoleTab, KilnApp},
-    components::{action_button, text_button, ButtonKind},
+    app::KilnApp,
+    components::{action_button, field, text_button, ButtonKind},
     firmware::Profile,
     icons::Icon,
     lab::Lab,
@@ -17,6 +17,20 @@ use std::{
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
+
+/// The pages of the dashboard, by number.
+const PAGES: [&str; 10] = [
+    "Devices",
+    "Builds",
+    "Serial lab",
+    "Wiring",
+    "Power",
+    "MQTT",
+    "Releases",
+    "Secrets",
+    "ESP32",
+    "Components",
+];
 
 #[derive(Default, Serialize, Deserialize, Clone, PartialEq)]
 #[serde(default)]
@@ -197,25 +211,34 @@ impl KilnApp {
                 );
             });
             ui.horizontal_wrapped(|ui| {
-                for (i, label) in [
-                    "Devices",
-                    "Builds",
-                    "Serial lab",
-                    "Wiring",
-                    "Power",
-                    "MQTT",
-                    "Releases",
-                    "Secrets",
-                    "ESP32",
-                    "Components",
-                ]
-                .iter()
-                .enumerate()
-                {
-                    if crate::components::tab(ui, label, None, self.studio.page == i).clicked() {
-                        self.studio.page = i;
-                        self.studio.confirm = false;
+                let esp = kiln_build::catalog::is_esp32(&self.selected_board)
+                    && project.kind() == kiln_project::ProjectKind::Arduino;
+                let mut chosen = None;
+                let common = [0, 1, 2, 3, 9, 6];
+                let shown = common.into_iter().chain(esp.then_some(8));
+                // A rare page that is open keeps a tab, so it is clear where one is.
+                let shown: Vec<_> = shown
+                    .clone()
+                    .chain(
+                        (!shown.clone().any(|i| i == self.studio.page)).then_some(self.studio.page),
+                    )
+                    .collect();
+                for &i in &shown {
+                    if crate::components::tab(ui, PAGES[i], None, self.studio.page == i).clicked() {
+                        chosen = Some(i);
                     }
+                }
+                let more = text_button(ui, "More…", ButtonKind::Quiet, true);
+                egui::Popup::menu(&more).show(|ui| {
+                    for (i, label) in PAGES.iter().enumerate() {
+                        if !shown.contains(&i) && crate::views::menu_row(ui, label, "", false) {
+                            chosen = Some(i);
+                        }
+                    }
+                });
+                if let Some(page) = chosen {
+                    self.studio.page = page;
+                    self.studio.confirm = false;
                 }
             });
             ui.separator();
@@ -299,50 +322,8 @@ impl KilnApp {
             {
                 self.run_checks();
             }
-            if action_button(
-                ui,
-                "Boards & ports",
-                Some(Icon::Boards),
-                ButtonKind::Secondary,
-                true,
-            )
-            .clicked()
-            {
-                self.show_activity(Activity::Boards);
-                self.refresh_boards();
-            }
-            if action_button(
-                ui,
-                "Examples",
-                Some(Icon::Libraries),
-                ButtonKind::Secondary,
-                true,
-            )
-            .clicked()
-            {
-                self.open_examples();
-            }
-            if action_button(
-                ui,
-                "Packages",
-                Some(Icon::Packages),
-                ButtonKind::Secondary,
-                true,
-            )
-            .clicked()
-            {
-                self.open_packages();
-            }
-            if action_button(
-                ui,
-                "Preferences",
-                Some(Icon::Settings),
-                ButtonKind::Secondary,
-                true,
-            )
-            .clicked()
-            {
-                self.open_settings();
+            if text_button(ui, "Guided upload", ButtonKind::Secondary, idle).clicked() {
+                self.open_first_upload();
             }
             if action_button(ui, "Refresh", Some(Icon::Refresh), ButtonKind::Quiet, true).clicked()
             {
@@ -401,7 +382,7 @@ impl KilnApp {
                     if selected {
                         if let Some(key) = id {
                             ui.horizontal_wrapped(|ui| {
-                                ui.add(egui::TextEdit::singleline(&mut self.studio.alias).desired_width(150.).hint_text("Device nickname"));
+                                field(ui, &mut self.studio.alias, "Device nickname", 150.0);
 
                                 if text_button(ui, "Remember", ButtonKind::Secondary, true)
                                     .clicked()
@@ -434,43 +415,7 @@ impl KilnApp {
             });
         }
         ui.separator();
-        heading(
-            ui,
-            "Firmware",
-            "Verify the current target or open Builds to check a set of boards.",
-        );
-        ui.horizontal_wrapped(|ui| {
-            if crate::components::action_button(ui, "Verify", None, ButtonKind::Primary, idle)
-                .clicked()
-            {
-                self.run_build(false);
-            }
-            if ui
-                .add_enabled(idle, egui::Button::new("Rebuild"))
-                .on_hover_text("Compile again even though nothing changed (Ctrl+Shift+R)")
-                .clicked()
-            {
-                self.run_rebuild();
-            }
-            if ui
-                .add_enabled(
-                    idle && !self.selected_port.is_empty(),
-                    egui::Button::new("Upload"),
-                )
-                .clicked()
-            {
-                self.run_build(true);
-            }
-            for (label, tab) in [
-                ("Monitor", ConsoleTab::Serial),
-                ("Tests", ConsoleTab::Tests),
-                ("History", ConsoleTab::History),
-            ] {
-                if text_button(ui, label, ButtonKind::Secondary, true).clicked() {
-                    self.open_dock(tab);
-                }
-            }
-        });
+        heading(ui, "Project", "Memory use, dependencies and the last test.");
         ui.add_space(6.);
         if ui.available_width() > 660. {
             ui.columns(2, |cols| {
@@ -481,8 +426,6 @@ impl KilnApp {
             self.budget_ui(ui);
             self.health_ui(ui);
         }
-        ui.separator();
-        ui.weak(&self.status);
         ui.separator();
         heading(
             ui,

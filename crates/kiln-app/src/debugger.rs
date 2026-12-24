@@ -241,13 +241,12 @@ impl KilnApp {
             self.error = Some(reason);
             return;
         }
-        if let Err(error) = self.save_changes() {
-            self.error = Some(format!("Save failed. {error}"));
+        if !self.save_first() {
             return;
         }
         let mut request = BuildRequest::new(project.root().to_path_buf(), target);
         // Kept apart from the normal build, which has other compiler settings.
-        request.build_dir = project.root().join(".kiln").join("debug");
+        request.build_dir = kiln_build::work_folder(project.root()).join("debug");
         request.optimize_for_debug = true;
         request.verbose = self.settings.verbose_build;
         request.jobs = self.settings.build_jobs;

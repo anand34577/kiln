@@ -1,7 +1,7 @@
 //! Desktop actions for reviewed hardware calls. Keep all device I/O off the UI thread.
 use crate::{
     app::{AppMessage, KilnApp},
-    components::{text_button, ButtonKind},
+    components::{field, text_button, ButtonKind},
     studio::heading,
 };
 use egui::Ui;
@@ -123,21 +123,42 @@ impl KilnApp {
         }
     }
 
+    /// Pick a release folder. It has to be in the project, where the tools that
+    /// check it can read it.
+    fn choose_release(&mut self) {
+        let Some(root) = self.project.as_ref().map(|p| p.root().to_path_buf()) else {
+            return;
+        };
+        let kept = root.join(".kiln");
+        let start = if kept.is_dir() { &kept } else { &root };
+        let Some(folder) = rfd::FileDialog::new().set_directory(start).pick_folder() else {
+            return;
+        };
+        let folder = dunce::canonicalize(&folder).unwrap_or(folder);
+        match folder.strip_prefix(&root) {
+            Ok(inside) => self.studio.ops.release = crate::views::slashed(inside),
+            Err(_) => {
+                self.error = Some("Choose a release folder inside this project.".into());
+            }
+        }
+    }
+
     pub(crate) fn recovery_ui(&mut self, ui: &mut Ui) {
         heading(ui,"Restore archived firmware","Choose a trusted release folder in this project. Restore Arduino AVR, standard ESP32 or supported PlatformIO firmware. Original Pico UF2 uses BOOTSEL.");
         let idle = self.bench_idle();
         ui.horizontal_wrapped(|ui| {
-            ui.add(
-                egui::TextEdit::singleline(&mut self.studio.ops.release)
-                    .hint_text("firmware-1.0.0")
-                    .desired_width(210.),
-            );
-            if ui
-                .add_enabled(
-                    idle && !self.studio.ops.release.is_empty(),
-                    egui::Button::new("Inspect release"),
-                )
-                .clicked()
+            let input = field(ui, &mut self.studio.ops.release, "firmware-1.0.0", 210.0);
+            crate::components::name(ui, &input, "Release folder");
+            if text_button(ui, "Browse…", ButtonKind::Secondary, true).clicked() {
+                self.choose_release();
+            }
+            if text_button(
+                ui,
+                "Inspect release",
+                ButtonKind::Secondary,
+                idle && !self.studio.ops.release.is_empty(),
+            )
+            .clicked()
             {
                 self.studio.ops.pico_drive = None;
                 self.studio.ops.inspected = None;
@@ -171,20 +192,19 @@ impl KilnApp {
                 && self.current_target().is_ok_and(|t| t.id == board)
             {
                 ui.label("Original Pico only. Back up data, disconnect other boards and select the RPI-RP2 volume in BOOTSEL mode. This volume cannot identify an individual board.");
-                if ui
-                    .add_enabled(idle, egui::Button::new("Choose BOOTSEL drive…"))
-                    .clicked()
+                if text_button(ui, "Choose BOOTSEL drive…", ButtonKind::Secondary, idle).clicked()
                 {
                     self.studio.ops.pico_drive = rfd::FileDialog::new().pick_folder();
                 }
                 if let Some(drive) = self.studio.ops.pico_drive.clone() {
                     ui.monospace(drive.display().to_string());
-                    if ui
-                        .add_enabled(
-                            idle,
-                            egui::Button::new("Replace Pico firmware on this drive"),
-                        )
-                        .clicked()
+                    if text_button(
+                        ui,
+                        "Replace Pico firmware on this drive",
+                        ButtonKind::Secondary,
+                        idle,
+                    )
+                    .clicked()
                     {
                         if let Some(registry) = self.registry.clone() {
                             self.sync_target();
@@ -257,16 +277,17 @@ impl KilnApp {
             return;
         };
         ui.label(format!("{} · {}", self.selected_port, id));
-        if ui
-            .add_enabled(
-                idle,
-                egui::Button::new(if pio {
-                    "Replace archived firmware on device"
-                } else {
-                    "Replace firmware and verify"
-                }),
-            )
-            .clicked()
+        if text_button(
+            ui,
+            if pio {
+                "Replace archived firmware on device"
+            } else {
+                "Replace firmware and verify"
+            },
+            ButtonKind::Secondary,
+            idle,
+        )
+        .clicked()
         {
             self.studio.ops.inspected = None;
             self.bench_call("restore_release",json!({"path":path,(if pio{"environment"}else{"fqbn"}):board,"sha256":info["sha256"],"usb_id":id,"port":self.selected_port}));
@@ -282,28 +303,27 @@ impl KilnApp {
             "Add expected messages in order. A run reads the open monitor for up to five seconds.",
         );
         ui.horizontal_wrapped(|ui| {
-            ui.add(
-                egui::TextEdit::singleline(&mut self.studio.ops.pattern)
-                    .hint_text("Expected text, e.g. led:1")
-                    .desired_width(190.),
+            field(
+                ui,
+                &mut self.studio.ops.pattern,
+                "Expected text, e.g. led:1",
+                190.0,
             );
             let add = (1..=256).contains(&self.studio.ops.pattern.len())
                 && self.studio.cfg.checks.len() < 32;
-            if ui
-                .add_enabled(add, egui::Button::new("Add check"))
-                .clicked()
-            {
+            if text_button(ui, "Add check", ButtonKind::Secondary, add).clicked() {
                 self.studio
                     .cfg
                     .checks
                     .push(std::mem::take(&mut self.studio.ops.pattern));
             }
-            if ui
-                .add_enabled(
-                    self.bench_idle() && self.monitoring() && !self.studio.cfg.checks.is_empty(),
-                    egui::Button::new("Run on monitor"),
-                )
-                .clicked()
+            if text_button(
+                ui,
+                "Run on monitor",
+                ButtonKind::Secondary,
+                self.bench_idle() && self.monitoring() && !self.studio.cfg.checks.is_empty(),
+            )
+            .clicked()
             {
                 self.bench_call(
                     "serial_suite",
@@ -311,8 +331,7 @@ impl KilnApp {
                 );
             }
             if !self.monitoring()
-                && ui
-                    .add_enabled(self.bench_idle(), egui::Button::new("Open monitor"))
+                && text_button(ui, "Open monitor", ButtonKind::Secondary, self.bench_idle())
                     .clicked()
             {
                 self.toggle_serial();
@@ -336,19 +355,16 @@ impl KilnApp {
             "Stored locally in plain text. Load a command to review it in Serial before sending.",
         );
         ui.horizontal_wrapped(|ui| {
-            ui.add(
-                egui::TextEdit::singleline(&mut self.serial_input)
-                    .desired_width(200.)
-                    .hint_text("Command"),
-            );
-            if ui
-                .add_enabled(
-                    (1..=1024).contains(&self.serial_input.len())
-                        && self.studio.cfg.commands.len() < 32
-                        && !self.studio.cfg.commands.contains(&self.serial_input),
-                    egui::Button::new("Save command"),
-                )
-                .clicked()
+            field(ui, &mut self.serial_input, "Command", 200.0);
+            if text_button(
+                ui,
+                "Save command",
+                ButtonKind::Secondary,
+                (1..=1024).contains(&self.serial_input.len())
+                    && self.studio.cfg.commands.len() < 32
+                    && !self.studio.cfg.commands.contains(&self.serial_input),
+            )
+            .clicked()
             {
                 self.studio.cfg.commands.push(self.serial_input.clone());
             }
@@ -375,8 +391,8 @@ impl KilnApp {
     pub(crate) fn esp_ui(&mut self, ui: &mut Ui) {
         heading(ui,"ESP32 diagnostics","Inspect project partitions and the latest monitor reset or panic. Empty offsets are assigned by the build tools.");
         ui.horizontal_wrapped(|ui|{
-            ui.add(egui::TextEdit::singleline(&mut self.studio.ops.partition).hint_text("partitions.csv").desired_width(200.));
-            if ui.add_enabled(self.bench_idle(),egui::Button::new("Inspect ESP32")).clicked(){
+            field(ui, &mut self.studio.ops.partition, "partitions.csv", 200.0);
+            if text_button(ui, "Inspect ESP32", ButtonKind::Secondary, self.bench_idle()).clicked(){
                 let text=self.serial.text();
                 let mut args=json!({"serial":&text[text.ceil_char_boundary(text.len().saturating_sub(65536))..]});
                 if !self.studio.ops.partition.is_empty(){args["path"]=json!(self.studio.ops.partition);}
@@ -390,8 +406,11 @@ impl KilnApp {
     pub(crate) fn components_ui(&mut self, ui: &mut Ui) {
         use kiln_insight::templates::{components, EXAMPLES};
         heading(ui,"Components","Find an example by part, signal or library. Check voltage, power and pin assignments against your hardware before wiring.");
-        ui.add(
-            egui::TextEdit::singleline(&mut self.studio.ops.search).hint_text("Search components"),
+        field(
+            ui,
+            &mut self.studio.ops.search,
+            "Search components",
+            f32::INFINITY,
         );
         let mut found = false;
         for item in components(&self.studio.ops.search) {
@@ -400,12 +419,13 @@ impl KilnApp {
             ui.horizontal_wrapped(|ui| {
                 ui.strong(item.name);
                 ui.weak(item.library);
-                if ui
-                    .add_enabled(
-                        self.bench_idle(),
-                        egui::Button::new(format!("Create {}", item.template)),
-                    )
-                    .clicked()
+                if text_button(
+                    ui,
+                    &format!("Create {}", item.template),
+                    ButtonKind::Secondary,
+                    self.bench_idle(),
+                )
+                .clicked()
                 {
                     if let Some(&(name, _, code)) = EXAMPLES.iter().find(|e| e.0 == item.template) {
                         if let Err(e) = self.new_starter(name, code) {
@@ -425,8 +445,7 @@ impl KilnApp {
         if !self.bench_idle() {
             return;
         }
-        if let Err(e) = self.save_changes() {
-            self.error = Some(format!("Save failed. {e}"));
+        if !self.save_first() {
             return;
         }
         self.studio.open = true;
@@ -442,22 +461,13 @@ impl KilnApp {
             "Review saves your edits. Back up the board before replacing files with mpremote.",
         );
         ui.horizontal_wrapped(|ui| {
-            if ui
-                .add_enabled(self.bench_idle(), egui::Button::new("Check syntax"))
-                .clicked()
-            {
+            if text_button(ui, "Check syntax", ButtonKind::Secondary, self.bench_idle()).clicked() {
                 self.run_build(false);
             }
-            if ui
-                .add_enabled(self.bench_idle(), egui::Button::new("Review files"))
-                .clicked()
-            {
+            if text_button(ui, "Review files", ButtonKind::Secondary, self.bench_idle()).clicked() {
                 self.review_python();
             }
-            if ui
-                .add_enabled(self.bench_idle(), egui::Button::new("Open REPL"))
-                .clicked()
-            {
+            if text_button(ui, "Open REPL", ButtonKind::Secondary, self.bench_idle()).clicked() {
                 if !self.monitoring() {
                     self.baud_rate = 115200;
                     self.toggle_serial();
@@ -465,12 +475,13 @@ impl KilnApp {
                 self.open_dock(crate::app::ConsoleTab::Serial);
             }
             for (label, byte) in [("Interrupt · Ctrl+C", 3), ("Soft reset · Ctrl+D", 4)] {
-                if ui
-                    .add_enabled(
-                        self.monitoring() && self.bench_idle(),
-                        egui::Button::new(label),
-                    )
-                    .clicked()
+                if text_button(
+                    ui,
+                    label,
+                    ButtonKind::Secondary,
+                    self.monitoring() && self.bench_idle(),
+                )
+                .clicked()
                 {
                     if let Some(port) = self.arbiter.service().session(&self.selected_port) {
                         if let Err(e) = port.write(vec![byte]) {
@@ -529,11 +540,7 @@ impl KilnApp {
                 );
                 if self.selected_port.is_empty() {
                     ui.label("Select a port to deploy.");
-                } else if ui
-                    .add_enabled(
-                        self.bench_idle() && self.ports.iter().any(|p|p.name==self.selected_port) && self.studio.matches_port(&self.ports,&self.selected_port),
-                        egui::Button::new(format!("Deploy to {}", self.selected_port)),
-                    )
+                } else if text_button(ui, &format!("Deploy to {}", self.selected_port), ButtonKind::Secondary, self.bench_idle() && self.ports.iter().any(|p|p.name==self.selected_port) && self.studio.matches_port(&self.ports,&self.selected_port))
                     .on_disabled_hover_text("Check the selected port and remembered identity, then wait for any active task to finish.")
                     .clicked()
                 {

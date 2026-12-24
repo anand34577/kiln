@@ -21,17 +21,17 @@ unless you ask otherwise.
 
 | Version | Supported |
 | --- | --- |
-| 0.3.x | Yes |
-| 0.2.x and older | No |
+| 0.9.x | Yes |
+| 0.8.x and older | No |
 
 ## What is in scope
 
 - The window, the command line and the MCP server: anything that lets a sketch, a
   project folder, a library, a plugin or a model response reach outside what the
   user approved.
-- The plugin host, which loads native libraries. A plugin is code the user
-  installed; a bug that lets one escape into another project, read the settings,
-  or keep running after it was removed is in scope.
+- The plugin host, which runs WebAssembly. A bug that lets a plugin use a
+  capability the user did not grant, reach another project, read the settings, or
+  keep running after it was removed is in scope.
 - The assistant and the MCP tools: a path that writes, uploads, installs or
   deletes without an approval, or that treats file contents as instructions.
 - Secret handling. Provider keys belong in the OS keychain or in environment
@@ -54,12 +54,17 @@ unless you ask otherwise.
 
 These are worth knowing before you go looking for a hole.
 
-- Approval. Uploading, deleting files, installing packages and any destructive
-  edit pause for an explicit allow, once or for the session. The tool layer
-  enforces this; the window cannot bypass it.
-- Plugins. Loaded from a folder the user chose, with the project path passed in
-  and no access to settings or keychain from the plugin API.
-- Keys. Stored through the `keyring` crate or read from the environment. They are
+- Approval. Uploading, deleting files, installing packages, sending serial data,
+  running board tests and changing a file that decides what a build runs (such as
+  `platformio.ini`) pause for an explicit allow, for that one call. Other edits
+  inside the project do not pause. Files that would run by themselves, such as Git
+  hooks, are always refused. The tool layer enforces this.
+- Plugins. WebAssembly modules, checked against a published digest when they come
+  from a catalog. Each exact version is approved by the user and gets only the
+  capabilities it asked for. Settings and the keychain are not offered.
+- Keys. A key is refused for an address without encryption, except on this
+  computer or the local network, and never follows a redirect to another host.
+  Stored through the `keyring` crate or read from the environment. They are
   never written to the settings file, the session log or a report.
 - The MCP server speaks over stdio to one client, with the workspace bounded to
   the folders the user opened.

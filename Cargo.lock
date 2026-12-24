@@ -1588,17 +1588,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "flume"
-version = "0.11.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "da0e4dd2a88388a1f4ccc7c9ce104604dab68d9f408dc34cd45823d5a9069095"
-dependencies = [
- "futures-core",
- "futures-sink",
- "spin",
-]
-
-[[package]]
 name = "foldhash"
 version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2538,7 +2527,7 @@ checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 
 [[package]]
 name = "kiln-agent"
-version = "0.8.1"
+version = "0.9.0"
 dependencies = [
  "async-trait",
  "directories",
@@ -2560,12 +2549,13 @@ dependencies = [
 
 [[package]]
 name = "kiln-app"
-version = "0.8.1"
+version = "0.9.0"
 dependencies = [
  "anyhow",
  "chrono",
  "clap",
  "directories",
+ "dunce",
  "eframe",
  "egui",
  "egui_kittest",
@@ -2589,13 +2579,14 @@ dependencies = [
  "regex",
  "reqwest",
  "rfd",
- "rumqttc",
+ "rustls-platform-verifier",
  "semver",
  "serde",
  "serde_json",
  "sha2",
  "tempfile",
  "tokio",
+ "tokio-rustls",
  "toml 0.8.23",
  "tracing",
  "tracing-subscriber",
@@ -2604,7 +2595,7 @@ dependencies = [
 
 [[package]]
 name = "kiln-build"
-version = "0.8.1"
+version = "0.9.0"
 dependencies = [
  "async-trait",
  "dunce",
@@ -2625,7 +2616,7 @@ dependencies = [
 
 [[package]]
 name = "kiln-core"
-version = "0.8.1"
+version = "0.9.0"
 dependencies = [
  "chrono",
  "directories",
@@ -2643,7 +2634,7 @@ dependencies = [
 
 [[package]]
 name = "kiln-debug"
-version = "0.8.1"
+version = "0.9.0"
 dependencies = [
  "kiln-core",
  "object",
@@ -2653,7 +2644,7 @@ dependencies = [
 
 [[package]]
 name = "kiln-git"
-version = "0.8.1"
+version = "0.9.0"
 dependencies = [
  "tempfile",
  "thiserror 2.0.21",
@@ -2661,7 +2652,7 @@ dependencies = [
 
 [[package]]
 name = "kiln-insight"
-version = "0.8.1"
+version = "0.9.0"
 dependencies = [
  "addr2line",
  "cpp_demangle",
@@ -2672,7 +2663,7 @@ dependencies = [
 
 [[package]]
 name = "kiln-lsp"
-version = "0.8.1"
+version = "0.9.0"
 dependencies = [
  "serde_json",
  "tempfile",
@@ -2683,7 +2674,7 @@ dependencies = [
 
 [[package]]
 name = "kiln-mcp"
-version = "0.8.1"
+version = "0.9.0"
 dependencies = [
  "async-trait",
  "kiln-build",
@@ -2704,7 +2695,7 @@ dependencies = [
 
 [[package]]
 name = "kiln-plugin"
-version = "0.8.1"
+version = "0.9.0"
 dependencies = [
  "serde",
  "sha2",
@@ -2717,7 +2708,7 @@ dependencies = [
 
 [[package]]
 name = "kiln-project"
-version = "0.8.1"
+version = "0.9.0"
 dependencies = [
  "dunce",
  "kiln-core",
@@ -2733,7 +2724,7 @@ dependencies = [
 
 [[package]]
 name = "kiln-serial"
-version = "0.8.1"
+version = "0.9.0"
 dependencies = [
  "kiln-core",
  "serde",
@@ -2747,7 +2738,7 @@ dependencies = [
 
 [[package]]
 name = "kiln-sim"
-version = "0.8.1"
+version = "0.9.0"
 dependencies = [
  "kiln-debug",
  "object",
@@ -2757,8 +2748,9 @@ dependencies = [
 
 [[package]]
 name = "kiln-terminal"
-version = "0.8.1"
+version = "0.9.0"
 dependencies = [
+ "kiln-core",
  "parking_lot",
  "portable-pty",
  "tempfile",
@@ -4308,27 +4300,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "rumqttc"
-version = "0.25.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0feff8d882bff0b2fddaf99355a10336d43dd3ed44204f85ece28cf9626ab519"
-dependencies = [
- "bytes",
- "fixedbitset",
- "flume",
- "futures-util",
- "log",
- "rustls-native-certs",
- "rustls-pemfile",
- "rustls-webpki 0.102.8",
- "thiserror 2.0.21",
- "tokio",
- "tokio-rustls",
- "tokio-stream",
- "tokio-util",
-]
-
-[[package]]
 name = "rustc-demangle"
 version = "0.1.28"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4391,7 +4362,7 @@ dependencies = [
  "log",
  "once_cell",
  "rustls-pki-types",
- "rustls-webpki 0.103.17",
+ "rustls-webpki",
  "subtle",
  "zeroize",
 ]
@@ -4406,15 +4377,6 @@ dependencies = [
  "rustls-pki-types",
  "schannel",
  "security-framework",
-]
-
-[[package]]
-name = "rustls-pemfile"
-version = "2.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dce314e5fee3f39953d46bb63bb8a46d40c2f8fb7cc5a3b6cab2bde9721d6e50"
-dependencies = [
- "rustls-pki-types",
 ]
 
 [[package]]
@@ -4441,7 +4403,7 @@ dependencies = [
  "rustls",
  "rustls-native-certs",
  "rustls-platform-verifier-android",
- "rustls-webpki 0.103.17",
+ "rustls-webpki",
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
@@ -4453,17 +4415,6 @@ name = "rustls-platform-verifier-android"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "eec689c0bc40ff2458a5977b6619cb718087084a18e02a131c599b62d05e1a5f"
-
-[[package]]
-name = "rustls-webpki"
-version = "0.102.8"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "64ca1bc8749bd4cf37b5ce386cc146580777b4e8572c7b97baf22c83f444bee9"
-dependencies = [
- "ring",
- "rustls-pki-types",
- "untrusted",
-]
 
 [[package]]
 name = "rustls-webpki"
@@ -4933,9 +4884,6 @@ name = "spin"
 version = "0.9.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3763264f6b73151db08c50ff20d7d8a0b8796e021cdea7ceedad07b80155fa0e"
-dependencies = [
- "lock_api",
-]
 
 [[package]]
 name = "spirv"
@@ -5204,17 +5152,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c9cc2678c2cdd569ef8215e2afd7954ada2ae20b4fdd2c5fe6139a3b02d105db"
 dependencies = [
  "rustls",
- "tokio",
-]
-
-[[package]]
-name = "tokio-stream"
-version = "0.1.19"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a3d06f0b082ba57c26b79407372e57cf2a1e28124f78e9479fe80322cf53420b"
-dependencies = [
- "futures-core",
- "pin-project-lite",
  "tokio",
 ]
 

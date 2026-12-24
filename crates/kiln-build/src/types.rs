@@ -1,4 +1,7 @@
-use std::{path::PathBuf, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use serde::{Deserialize, Serialize};
 
@@ -82,9 +85,19 @@ pub struct BuildRequest {
     pub secret_include: Option<PathBuf>,
 }
 
+/// Kiln's own folder for the files a build makes. It is in the project, unless
+/// the project's path has letters the compilers for Windows cannot open.
+pub fn work_folder(project_root: &Path) -> PathBuf {
+    if kiln_core::plain::is_plain(project_root) {
+        project_root.join(".kiln")
+    } else {
+        kiln_core::plain::place(project_root, "projects")
+    }
+}
+
 impl BuildRequest {
     pub fn new(project_root: PathBuf, target: Target) -> Self {
-        let build_dir = project_root.join(".kiln").join("build");
+        let build_dir = work_folder(&project_root).join("build");
         Self {
             project_root,
             target,

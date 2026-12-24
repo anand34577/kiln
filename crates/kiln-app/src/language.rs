@@ -63,6 +63,8 @@ pub(crate) struct LanguageServer {
     hover: Hover,
     definition: Option<(u64, PathBuf, usize)>,
     formatting: Option<(u64, String)>,
+    /// The formatting was asked for by a save, which is repeated after it.
+    save_after: bool,
 }
 
 impl LanguageServer {
@@ -184,7 +186,7 @@ impl KilnApp {
             return;
         }
         let mut request = BuildRequest::new(project.root().to_path_buf(), target.clone());
-        request.build_dir = project.root().join(".kiln").join("lsp");
+        request.build_dir = kiln_build::work_folder(project.root()).join("lsp");
         self.language.target = Some(target);
         self.language.includes = self.include_lines();
         self.language.phase = Phase::Preparing;
@@ -314,6 +316,11 @@ impl KilnApp {
                 let Some((asked, text)) = self.language.formatting.take() else {
                     return;
                 };
+                let save = std::mem::take(&mut self.language.save_after);
+                if save && (asked != id || text != self.editor_text) {
+                    // The file is saved as it was, and typing goes on.
+                    return;
+                }
                 if asked != id || text != self.editor_text {
                     self.status = "The text changed while it was being formatted".into();
                     return;
@@ -328,6 +335,9 @@ impl KilnApp {
                     .filter(|edit| own_style || !touches_includes(&text, edit))
                     .collect();
                 let tidy = kiln_lsp::apply(&text, &edits);
+                if tidy == text && save {
+                    return;
+                }
                 if tidy == text {
                     self.status = "Already formatted".into();
                     return;
@@ -337,7 +347,11 @@ impl KilnApp {
                 self.follow_edit(&text);
                 self.commit_editor_text();
                 self.pending_jump = Some((line, 1));
-                self.status = "Formatted".into();
+                if save {
+                    self.save_now();
+                } else {
+                    self.status = "Formatted".into();
+                }
             }
             Event::Refused(id, error) => {
                 let formatting = self.language.formatting.take_if(|(asked, _)| *asked == id);
@@ -522,6 +536,17 @@ impl KilnApp {
             None => {
                 self.status = format!("Defined in {}, line {}", place.path.display(), place.line);
             }
+        }
+    }
+
+    /// Tidy the file that was just saved, if the user wants that.
+    pub(crate) fn format_saved(&mut self) {
+        let code = self.active_file.as_deref().is_some_and(is_code);
+        if self.settings.format_on_save && code && self.language.ready() {
+            let status = std::mem::take(&mut self.status);
+            self.format_file();
+            self.language.save_after = self.language.formatting.is_some();
+            self.status = status;
         }
     }
 

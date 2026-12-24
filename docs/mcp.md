@@ -84,6 +84,7 @@ lists the tools.
 | --- | --- | --- |
 | Read | `micropython_plan`, `bench_profile`, `esp_report`, `component_catalog`, `debug_context`, `inspect_release`, `serial_suite`, `overview`, `outline`, `find_symbol`, `check_pins`, `memory_report`, `explain_error`, `decode_crash`, `doctor`, `project_info`, `list_files`, `read_file`, `search_code`, `get_diagnostics`, `get_build_log`, `get_size_report`, `board_catalog`, `board_options`, `library_search`, `list_examples`, `list_boards`, `list_ports`, `serial_read` | Allowed |
 | Write | `write_file`, `create_file`, `edit_file`, `select_board`, `select_port`, `compile`, `verify_matrix`, `debug_avr`, `serial_open`, `serial_close` | Allowed inside the configured workspace/tool model |
+| Build configuration | Any write tool on a file that decides what a build runs, such as `platformio.ini` or `sketch.yaml` | Refused unless `edit_build_config` is allowed |
 | Dangerous | `restore_release`, `upload`, `install_package`, `test_project`, `serial_write`, `delete_file` | Refused unless explicitly allowed |
 
 `install_package` and `test_project` are dangerous because the first changes the shared
@@ -187,6 +188,12 @@ Allow a dangerous tool by repeating `--allow`:
 kiln mcp --stdio --project /absolute/path/to/project \
   --allow upload --allow install_package
 ```
+
+`--allow edit_build_config` lets the write tools change files that decide what a build runs.
+Files that would run by themselves, such as Git hooks and editor tasks, are refused always.
+
+Reports, `kiln call` and `kiln mcp` use the project's own board. Choose another with
+`--fqbn arduino:avr:uno`, or `--environment uno` for PlatformIO.
 
 There is no interactive approval prompt in the standalone server. Omitting `--allow` is the
 safe default.
