@@ -11,7 +11,7 @@ parking_lot.workspace = true
 portable-pty = "0.9"
 thiserror.workspace = true
 tracing.workspace = true
-vt100 = "0.16"
+vt100 = "0.18"
 
 [dev-dependencies]
 tempfile = "3"
