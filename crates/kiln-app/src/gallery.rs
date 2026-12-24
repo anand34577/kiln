@@ -2274,9 +2274,12 @@ async fn the_first_upload_is_guided_from_the_port_to_serial() {
         directory.path(),
         false,
     );
-    // Upload without a port leads into the guide instead of an error.
+    // Upload without a port leads into the guide instead of an error. Without
+    // an Arduino CLI there is one about the boards already.
+    let before = app.state().0.error.clone();
     app.state_mut().0.run_build(true);
-    assert!(app.state().0.first_upload.open && app.state().0.error.is_none());
+    assert!(app.state().0.first_upload.open);
+    assert_eq!(app.state().0.error, before);
     // The real computer's ports and drivers must not arrive during the test.
     let ports = app.state().0.ports.clone();
     settle(&mut app, 200);
